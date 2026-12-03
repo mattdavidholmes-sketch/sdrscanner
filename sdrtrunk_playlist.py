@@ -191,8 +191,65 @@ CITY_SERVICES = {200: "Corporate Security 1", 201: "Corporate Security 2", 202: 
 # (v152) the talkgroups that carry plows, salt trucks and road crews: priority 1 in the playlist so a plow call always wins over refuse or security traffic
 SNOWTO_TGS = {150, 152, 153, 154, 155, 158, 159, 160, 111}
 # GO Transit / Metrolinx rail traffic control: NXDN 4800 (RAN 0) on VHF (Metrolinx VHF Radio System Overview, 2021). Odd = crew standby, even = RTC.
-NXDN_KNOWN = {160.350: "GO13 Lakeshore West crew", 161.4375: "GO14 Lakeshore West RTC (Willowbrook)", 160.950: "GO11 USRC West crew",
-              160.650: "GO12 USRC West RTC", 161.220: "GO20 Oakville/Appleby RTC", 160.770: "GO15 Kitchener crew", 161.520: "GO16 Kitchener RTC"}
+NXDN_KNOWN = {   # (3 Dec 2026) every Toronto GO channel: Metrolinx VHF Radio System Overview 2021-06-21 (railcan.ca) + RadioReference aid 10525
+    160.890: "GO1 Barrie crew", 161.550: "GO2 Barrie RTC", 160.380: "GO3 Richmond Hill crew", 160.740: "GO4 Richmond Hill RTC",
+    160.440: "GO5 Stouffville crew", 160.920: "GO6 Stouffville RTC", 160.320: "GO7 Lakeshore East crew", 160.830: "GO8 Lakeshore East RTC",
+    160.710: "GO9 USRC East crew (Don Yard)", 161.190: "GO10 USRC East RTC (Don Yard)", 160.950: "GO11 USRC West crew", 160.650: "GO12 USRC West RTC",
+    160.350: "GO13 Lakeshore West crew (Mimico)", 161.4375: "GO14 Lakeshore West RTC (Willowbrook / Mimico)", 160.770: "GO15 Kitchener crew",
+    161.520: "GO16 Kitchener RTC", 161.220: "GO20 Oakville sub RTC (Gardiner - Hamilton)", 160.560: "USRC CN Tower", 161.445: "USRC CN42"}
+# Groups for the Digital tab. Every GO channel lies in 160.32-161.55 MHz, inside one 2.4 MHz dongle window, so even 'All' decodes at once.
+GO_NXDN_GROUPS = [
+    ("GO rail - Mimico / Willowbrook / Lakeshore West (closest)", [161.4375, 160.350, 160.950, 160.650, 161.220]),
+    ("GO rail - Union Station corridor", [160.950, 160.650, 160.710, 161.190, 160.560, 161.445]),
+    ("GO rail - all Toronto lines", sorted(NXDN_KNOWN)),
+]
+_NXL = {"m": None, "out": {}}
+def nxdn_licensed(max_km=25):
+    """(3 Dec 2026) {mhz: (licensee, mode)} for licences whose ISED emission is NXDN-shaped: 4K00F1/F7 = 6.25 kHz NXDN48 (M4800),
+    8K30F1/F7 = 12.5 kHz NXDN96 (M9600). DMR licences read 7K60. Within max_km of home, outside the GO VHF list."""
+    p = os.path.join(HERE, "licences_gta.csv")
+    try: m = os.path.getmtime(p)
+    except OSError: return {}
+    if _NXL["m"] != m:
+        out = {}
+        with open(p, newline="", encoding="utf-8", errors="replace") as f:
+            for r in csv.DictReader(f):
+                e = (r.get("emission") or "").upper()
+                if not (e.startswith("4K00F") or e.startswith("8K30F")): continue
+                try: mhz = round(float(r["mhz"]), 4); km = float(r.get("km") or 999)
+                except ValueError: continue
+                if km > max_km or not (136 <= mhz <= 174 or 400 <= mhz <= 520) or mhz in NXDN_KNOWN: continue
+                out.setdefault(mhz, ((r.get("licensee") or "").strip(), "M9600" if e.startswith("8K30") else "M4800"))
+        _NXL.update(m=m, out=out)
+    return dict(_NXL["out"])
+def _short(lic):
+    l = _re.sub(r"\b(inc|corp|corporation|ltd|ulc|company|co)\b\.?", "", lic, flags=_re.I)
+    return _re.sub(r"\s+", " ", l.replace(",", " ")).strip().title()[:28]
+def nxdn_groups():
+    """GO groups first, then the licensed NXDN channels clustered into windows of at most 2.0 MHz (what one dongle decodes at once)."""
+    gs = [{"name": n, "mhz": sorted(fr), "names": [NXDN_KNOWN.get(f, "") for f in sorted(fr)], "go": True} for n, fr in GO_NXDN_GROUPS]
+    lic = nxdn_licensed(); cur = []
+    def flush():
+        if not cur: return
+        who = []
+        for f in cur:
+            w = _short(lic[f][0])
+            if w not in who: who.append(w)
+        gs.append({"name": " / ".join(who[:3]) + (" +" + str(len(who) - 3) if len(who) > 3 else ""), "mhz": list(cur),
+                   "names": [_short(lic[f][0]) + (" (NXDN96)" if lic[f][1] == "M9600" else "") for f in cur], "go": False})
+    for f in sorted(lic):
+        if cur and f - cur[0] > 2.0: flush(); cur = []
+        cur.append(f)
+    flush()
+    return gs
+def nxdn_group_name(freqs):
+    fs = sorted(round(f, 4) for f in freqs)
+    for g in nxdn_groups():
+        if sorted(g["mhz"]) == fs: return g["name"] + " (NXDN)"
+    if len(fs) == 1:
+        n = NXDN_KNOWN.get(fs[0]) or (nxdn_licensed().get(fs[0], ("NXDN",))[0])
+        return f"{fs[0]:.4f} {n} (NXDN)"
+    return f"NXDN {fs[0]:.4f}-{fs[-1]:.4f}"
 BILLY_BISHOP = {10: "Airport Ops", 20: "Ferry", 30: "Security 1", 40: "Command 1", 50: "Security 2", 80: "Fire Tac", 90: "Command 2"}
 CITY_P25_EXTRA = {81: "City Corporate Security 1", 82: "City Corporate Security 2", 90: "TCHC Training", 94: "Crisis Response Team 1",
                   95: "Crisis Response Team 2", 96: "Crisis Response Team 3", 97: "Crisis Response Team 4"}
@@ -241,6 +298,7 @@ def dmr_from_data():
                 if near:
                     f = min(near, key=lambda f: abs(f - m))
                     if P25_LICENSEES.search(lic[f] or ""): continue                   # (v138) Metrolinx's UHF licences are its P25 Phase II system (Metrolinx Central), not DMR
+                    if f in nxdn_licensed(): continue                                  # (3 Dec 2026) licence emission is 6.25/12.5 kHz NXDN, not DMR (7K60)
                     out[f] = lic[f]                                                   # listed at the licensed frequency, not the sweep bin
         _DFD.update(m=bm, out=dict(out))
     except Exception: pass
@@ -253,13 +311,24 @@ def alias(name, group, tg, color, prio=None, lst="Toronto"):
     return (f'  <alias color="{color}" group={qa(group)} list={qa(lst)} name={qa(name)}>\n'
             f'    <id xsi:type="talkgroup" protocol="APCO25" value="{tg}"/>\n{pr}  </alias>\n')
 
+def p25_modulation():
+    """(3 Dec 2026) Which P25 Phase 1 demodulator the control channel gets. Toronto's sites are simulcast. Stable 0.6.1 decodes them
+    with C4FM (proven); the nightly's rewritten decoder found no control channel with C4FM, so it gets CQPSK = 'Simulcast (LSM)'.
+    sdrtrunk/p25_modulation.txt (C4FM or CQPSK) overrides either way."""
+    try:
+        m = open(os.path.join(HERE, "sdrtrunk", "p25_modulation.txt")).read().strip().upper()
+        if m in ("C4FM", "CQPSK"): return m
+    except Exception: pass
+    nightly = os.path.exists(os.path.expanduser("~/Applications/sdr-trunk-nightly/bin/sdr-trunk")) and not os.path.exists(os.path.join(HERE, "sdrtrunk", "use_stable.txt"))
+    return "CQPSK" if nightly else "C4FM"
+
 def p25_channel(site, enabled, freqs):
     fr = "".join(f"      <frequency>{int(round(f * 1e6))}</frequency>\n" for f in freqs)
     system, lst = SITE_SYSTEM.get(site, ("City of Toronto", "Toronto"))
     label = (system + " - " + site) if site in SITE_SYSTEM else ("Fire + Paramedics - " + site)
     return (f'  <channel system={qa(system)} site={qa(site)} name={qa(label)} enabled="{str(enabled).lower()}">\n'
             f'    <alias_list_name>{lst}</alias_list_name>\n'
-            f'    <decode_configuration xsi:type="decodeConfigP25Phase1" modulation="C4FM" ignore_data_calls="true" traffic_channel_pool_size="60"/>\n'
+            f'    <decode_configuration xsi:type="decodeConfigP25Phase1" modulation="{p25_modulation()}" ignore_data_calls="true" traffic_channel_pool_size="60"/>\n'
             f'    <aux_decode_configuration xsi:type="auxDecodeConfiguration"/>\n'
             f'    <source_configuration xsi:type="sourceConfigTunerMultipleFrequency" source_type="TUNER_MULTIPLE_FREQUENCIES">\n{fr}    </source_configuration>\n'
             f'    <event_log_configuration xsi:type="eventLogConfiguration"><logger>CALL_EVENT</logger><logger>TRAFFIC_CALL_EVENT</logger></event_log_configuration>\n    <record_configuration xsi:type="recordConfiguration"><recorder>AUDIO</recorder></record_configuration>\n  </channel>\n')
@@ -273,10 +342,10 @@ def dmr_trunked_channel(name, cc, freqs, enabled=False, lst="Toronto"):
             f'    <source_configuration xsi:type="sourceConfigTunerMultipleFrequency" source_type="TUNER_MULTIPLE_FREQUENCIES">\n{fr}    </source_configuration>\n'
             f'    <event_log_configuration xsi:type="eventLogConfiguration"><logger>CALL_EVENT</logger><logger>TRAFFIC_CALL_EVENT</logger></event_log_configuration>\n    <record_configuration xsi:type="recordConfiguration"><recorder>AUDIO</recorder></record_configuration>\n  </channel>\n')
 
-def nxdn_channel(mhz, name, enabled=False):
-    return (f'  <channel system="GO Transit rail (NXDN)" site="VHF" name={qa(f"{mhz:.4f} {name}")} enabled="{str(enabled).lower()}">\n'
+def nxdn_channel(mhz, name, enabled=False, mode="M4800", system="GO Transit rail (NXDN)"):
+    return (f'  <channel system={qa(system)} site="VHF" name={qa(f"{mhz:.4f} {name}")} enabled="{str(enabled).lower()}">\n'
             f'    <alias_list_name>Toronto</alias_list_name>\n'
-            f'    <decode_configuration xsi:type="decodeConfigNXDN" ignore_data_calls="true" traffic_channel_pool_size="5"/>\n'
+            f'    <decode_configuration xsi:type="decodeConfigNXDN" ignore_data_calls="true" mode="{mode}" traffic_channel_pool_size="5"/>\n'
             f'    <aux_decode_configuration xsi:type="auxDecodeConfiguration"/>\n'
             f'    <source_configuration xsi:type="sourceConfigTuner" source_type="TUNER" frequency="{int(round(mhz * 1e6))}"/>\n'
             f'    <event_log_configuration xsi:type="eventLogConfiguration"><logger>CALL_EVENT</logger><logger>TRAFFIC_CALL_EVENT</logger></event_log_configuration>\n    <record_configuration xsi:type="recordConfiguration"><recorder>AUDIO</recorder></record_configuration>\n  </channel>\n')
@@ -344,6 +413,10 @@ def build(extra_cc=None, enable=None, prio=None, nxdn_ok=None):
     en_n = (enable or {}).get("nxdn") or set()
     if nxdn_ok:                                                        # only the nightly SDRTrunk knows decodeConfigNXDN; 0.6.1 would refuse the playlist
         for m, n in sorted(NXDN_KNOWN.items()): x.append(nxdn_channel(m, n, m in en_n))
+        lic = nxdn_licensed()                                          # (3 Dec 2026) licensed NXDN channels: only the ones asked for
+        for m in sorted(f for f in en_n if f not in NXDN_KNOWN):
+            l, mode = lic.get(m, ("NXDN channel", "M4800"))
+            x.append(nxdn_channel(m, _short(l) or "NXDN", True, mode, "Toronto NXDN"))
     seen = set()
     for m, n in DMR_KNOWN + sorted(dmr_from_data().items()):
         if m in seen: continue

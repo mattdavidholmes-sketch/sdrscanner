@@ -1004,7 +1004,7 @@ def _sdrt_start(target):
         if "sdr-trunk-nightly" not in (binp or ""): return {"error": "NXDN needs the SDRTrunk nightly build - run _launchers/Install SDRTrunk nightly.command"}
         try: fr = sorted({round(float(x), 4) for x in what.split(",") if x.strip()})
         except ValueError: return {"error": "bad NXDN group"}
-        name = f"GO Transit rail traffic control (NXDN) {fr[0]:.4f}-{fr[-1]:.4f}" if len(fr) > 1 else f"{fr[0]:.4f} NXDN"; enable = {"nxdn": set(fr)}
+        name = SP.nxdn_group_name(fr); enable = {"nxdn": set(fr)}
     elif kind == "dmrg":                                                 # "dmrg:463.3125,463.6375,..." - a whole group decoded at once
         try: fr = sorted({round(float(x), 4) for x in what.split(",") if x.strip()})
         except ValueError: return {"error": "bad DMR group"}
@@ -2857,8 +2857,7 @@ class H2(v1.H):
                 if st["site"].startswith("Metrolinx"): st["voice"] = [{"mhz": f, "name": n} for f, n in extras]
             dmr_trunked = [{"name": n, "cc": cc, "mhz": fr} for n, cc, fr in SP.DMR_TRUNKED]
             nx = sorted(SP.NXDN_KNOWN.items()); nightly = "sdr-trunk-nightly" in (sdrt_binary() or "")
-            nxdn = [{"name": "GO Transit rail traffic control - Lakeshore West / Union corridor (NXDN)", "mhz": [m for m, _ in nx],
-                     "names": [n for _, n in nx], "ready": nightly}]
+            nxdn = [dict(g, ready=nightly) for g in SP.nxdn_groups()]               # (3 Dec 2026) GO groups (Mimico first) + licensed NXDN windows
             pl = {"path": SP.OUT, "exists": os.path.exists(SP.OUT), "fire": len(SP.FIRE), "ems": len(SP.EMS), "dmr": len(SP.DMR_KNOWN) + len(SP.dmr_from_data()),
                   "in_sdrtrunk": os.path.exists(os.path.expanduser("~/SDRTrunk/playlist/SDR_Scanner.xml"))}
             dmr = dict(SP.DMR_KNOWN); dmr.update(SP.dmr_from_data())
