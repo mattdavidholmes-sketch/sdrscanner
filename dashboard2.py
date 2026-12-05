@@ -2850,7 +2850,7 @@ class H2(v1.H):
         if u.path == "/api/digital":
             import sdrtrunk_playlist as SP
             cc = digital_carriers()
-            sites = [{"site": n, "enabled": en, "cc": fr, "label": (SP.SITE_SYSTEM.get(n, ("Toronto Fire + Paramedics",))[0] + " - " + n)} for n, en, fr in SP.P25_SITES]
+            sites = [{"site": n, "enabled": en, "cc": fr, "label": getattr(SP, "SITE_LABEL", {}).get(n) or (SP.SITE_SYSTEM.get(n, ("Toronto Fire + Paramedics",))[0] + " - " + n)} for n, en, fr in SP.P25_SITES]
             try: extras = SP.p25_site_extras()                                        # (v138) Metrolinx's other UHF licences = voice channels of the same P25 system
             except Exception: extras = []
             for st in sites:

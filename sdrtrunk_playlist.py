@@ -53,6 +53,7 @@ GO_LAKESHORE_GROUPS = {
 }
 GO_LAKESHORE_TGS = {tg for s in GO_LAKESHORE_GROUPS.values() for tg in s}
 SITE_SYSTEM = {"Metrolinx Central": ("Metrolinx / GO Transit", "Metrolinx")}
+SITE_LABEL = {"Metrolinx Central": "GO Transit / Metrolinx (P25) - Willowbrook Yard, Union Station (USRC), GO dispatch, trains"}
 # Metrolinx talkgroups: RadioReference sid 4579 as read on 11 Nov 2026 - id: (name shown, what it is). (E) = encrypted: shown, silent.
 # (v192) The March 2025 table that stood here had the USRC group shifted by one (501 was called "USRC 2"; it is USRC 1, 500 is the
 # all-call), placeholder names for the bus and facilities groups ("Bus Ops 13" = supervisors, "Facilities 1" = East Maintenance
@@ -195,33 +196,45 @@ NXDN_KNOWN = {   # (3 Dec 2026) every Toronto GO channel: Metrolinx VHF Radio Sy
     160.890: "GO1 Barrie crew", 161.550: "GO2 Barrie RTC", 160.380: "GO3 Richmond Hill crew", 160.740: "GO4 Richmond Hill RTC",
     160.440: "GO5 Stouffville crew", 160.920: "GO6 Stouffville RTC", 160.320: "GO7 Lakeshore East crew", 160.830: "GO8 Lakeshore East RTC",
     160.710: "GO9 USRC East crew (Don Yard)", 161.190: "GO10 USRC East RTC (Don Yard)", 160.950: "GO11 USRC West crew", 160.650: "GO12 USRC West RTC",
-    160.350: "GO13 Lakeshore West crew (Mimico)", 161.4375: "GO14 Lakeshore West RTC (Willowbrook / Mimico)", 160.770: "GO15 Kitchener crew",
+    160.350: "GO13 Lakeshore West crew standby", 161.4375: "GO14 Lakeshore West train dispatcher (Long Branch - Union)", 160.770: "GO15 Kitchener crew",
     161.520: "GO16 Kitchener RTC", 161.220: "GO20 Oakville sub RTC (Gardiner - Hamilton)", 160.560: "USRC CN Tower", 161.445: "USRC CN42"}
 # Groups for the Digital tab. Every GO channel lies in 160.32-161.55 MHz, inside one 2.4 MHz dongle window, so even 'All' decodes at once.
 GO_NXDN_GROUPS = [
-    ("GO rail - Mimico / Willowbrook / Lakeshore West (closest)", [161.4375, 160.350, 160.950, 160.650, 161.220]),
-    ("GO rail - Union Station corridor", [160.950, 160.650, 160.710, 161.190, 160.560, 161.445]),
-    ("GO rail - all Toronto lines", sorted(NXDN_KNOWN)),
+    ("GO train dispatch - Lakeshore West past Mimico (closest)", [161.4375, 160.350, 160.950, 160.650, 161.220]),
+    ("GO train dispatch - Union Station corridor", [160.950, 160.650, 160.710, 161.190, 160.560, 161.445]),
+    ("GO train dispatch - all Toronto lines", sorted(NXDN_KNOWN)),
 ]
 _NXL = {"m": None, "out": {}}
-def nxdn_licensed(max_km=25):
-    """(3 Dec 2026) {mhz: (licensee, mode)} for licences whose ISED emission is NXDN-shaped: 4K00F1/F7 = 6.25 kHz NXDN48 (M4800),
-    8K30F1/F7 = 12.5 kHz NXDN96 (M9600). DMR licences read 7K60. Within max_km of home, outside the GO VHF list."""
+def _lic_emissions(max_km=25):
+    """{mhz: [(emission, licensee), ...]} for every licence row within max_km (cached per CSV mtime)."""
     p = os.path.join(HERE, "licences_gta.csv")
     try: m = os.path.getmtime(p)
     except OSError: return {}
-    if _NXL["m"] != m:
+    if _NXL["m"] != (m, max_km):
         out = {}
         with open(p, newline="", encoding="utf-8", errors="replace") as f:
             for r in csv.DictReader(f):
-                e = (r.get("emission") or "").upper()
-                if not (e.startswith("4K00F") or e.startswith("8K30F")): continue
                 try: mhz = round(float(r["mhz"]), 4); km = float(r.get("km") or 999)
                 except ValueError: continue
-                if km > max_km or not (136 <= mhz <= 174 or 400 <= mhz <= 520) or mhz in NXDN_KNOWN: continue
-                out.setdefault(mhz, ((r.get("licensee") or "").strip(), "M9600" if e.startswith("8K30") else "M4800"))
-        _NXL.update(m=m, out=out)
-    return dict(_NXL["out"])
+                if km <= max_km: out.setdefault(mhz, []).append(((r.get("emission") or "").upper(), (r.get("licensee") or "").strip()))
+        _NXL.update(m=(m, max_km), out=out)
+    return _NXL["out"]
+def _voice(e): return len(e) > 6 and e[6] in "EW"                     # ISED emission 7th character: E = telephony, W = combination; D = data only
+def nxdn_licensed(max_km=25):
+    """(4 Dec 2026) {mhz: (licensee, mode)} for frequencies with an NXDN-width VOICE licence: 4K00F1E/F7E/F7W = 6.25 kHz NXDN48 (M4800),
+    8K30F1E/F7W = 12.5 kHz NXDN96 (M9600). Data-only rows (4K00F1D...) are telemetry and never carry voice, so they are left out.
+    The GO VHF list is kept separately in NXDN_KNOWN."""
+    out = {}
+    for mhz, rows in _lic_emissions(max_km).items():
+        if mhz in NXDN_KNOWN or not (136 <= mhz <= 174 or 400 <= mhz <= 520): continue
+        nx = [(e, l) for e, l in rows if e[:4] in ("4K00", "8K30") and _voice(e)]
+        if nx:
+            e, l = next(((e, l) for e, l in nx if e.startswith("8K30")), nx[0])
+            out[mhz] = (l, "M9600" if e.startswith("8K30") else "M4800")
+    return out
+def dmr_voice_licensed(mhz):
+    """True when the frequency also has a DMR-width (7K60) voice licence: then it stays in the DMR list as well."""
+    return any(e.startswith("7K60") and _voice(e) for e, _ in _lic_emissions().get(round(mhz, 4), []))
 def _short(lic):
     l = _re.sub(r"\b(inc|corp|corporation|ltd|ulc|company|co)\b\.?", "", lic, flags=_re.I)
     return _re.sub(r"\s+", " ", l.replace(",", " ")).strip().title()[:28]
@@ -298,7 +311,7 @@ def dmr_from_data():
                 if near:
                     f = min(near, key=lambda f: abs(f - m))
                     if P25_LICENSEES.search(lic[f] or ""): continue                   # (v138) Metrolinx's UHF licences are its P25 Phase II system (Metrolinx Central), not DMR
-                    if f in nxdn_licensed(): continue                                  # (3 Dec 2026) licence emission is 6.25/12.5 kHz NXDN, not DMR (7K60)
+                    if f in nxdn_licensed() and not dmr_voice_licensed(f): continue   # (4 Dec 2026) NXDN voice licence and no DMR (7K60) voice licence
                     out[f] = lic[f]                                                   # listed at the licensed frequency, not the sweep bin
         _DFD.update(m=bm, out=dict(out))
     except Exception: pass
