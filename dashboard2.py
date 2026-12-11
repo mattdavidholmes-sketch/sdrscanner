@@ -1941,7 +1941,9 @@ def _sdrt_calls(n=12):
                 if "call" not in ev.lower() or "data" in ev.lower(): continue     # only voice calls: no registrations, affiliations, data
                 enc = "ncrypted" in ev or "ENCRYPT" in r[9]
                 if enc and not to.startswith("["): to = f"Police (encrypted) {to}".strip()
-                try: fm = round(float(r[7]) / 1e6, 4) if r[7] else fmhz
+                try:                                                              # (11 Dec 2026) 0.6.1 logs FREQUENCY in Hz, the nightly in MHz ("772.881250"):
+                    fv = float(r[7]) if r[7] else 0.0                             # dividing MHz by 1e6 filed every call under 0.0008 etc.
+                    fm = round(fv / 1e6, 4) if fv > 1e5 else (round(fv, 4) if fv > 1 else fmhz)
                 except ValueError: fm = fmhz
                 out.append({"t": r[0][-8:] if len(r[0]) >= 8 else r[0], "ev": ev, "to": to, "from": r[4], "dur": dur, "det": r[9][:60], "enc": enc, "mhz": fm or fmhz,
                             "ts": r[6] if len(r) > 6 else "", "sys": sysn})
@@ -4081,7 +4083,32 @@ document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textar
 try{(function(){var p=document.querySelector('.player'),bt=document.querySelector('.player .btns');if(!p||!bt)return;var b=document.createElement('button');b.id='expbtn';b.className='ghost';b.textContent='\u22EF';b.title='volume, squelch, tune, output';b.onclick=function(){p.classList.toggle('exp');b.textContent=p.classList.contains('exp')?'\u2715':'\u22EF';};bt.insertBefore(b,bt.firstChild);})();}catch(e){}
 </script></body></html>"""
 
+def purge_bad_mhz():
+    """(11 Dec 2026) One-time clean-up of the calls the nightly SDRTrunk filed under MHz/1e6 (0.0002-0.0008): drop those bank rows and
+    talkgroup keys, and blank the frequency on old call records (the real one cannot be recovered). Runs before the bank loads."""
+    try:
+        for path in (BANK, BANK + ".bak", BANK + ".bak2"):
+            if not os.path.exists(path): continue
+            b = json.load(open(path)); bad = [k for k in b if float(k) < 1]
+            if bad:
+                for k in bad: b.pop(k, None)
+                json.dump(b, open(path + ".tmp", "w")); os.replace(path + ".tmp", path)
+        p = os.path.join(HERE, "dmr_talkgroups.json")
+        if os.path.exists(p):
+            t = json.load(open(p)); bad = [k for k in t if float(k) < 1]
+            if bad:
+                for k in bad: t.pop(k, None)
+                json.dump(t, open(p, "w"))
+        p = os.path.join(HERE, "digital_calls.json")
+        if os.path.exists(p):
+            c = json.load(open(p)); n = 0
+            for x in c:
+                if isinstance(x.get("mhz"), (int, float)) and x["mhz"] < 1: x["mhz"] = None; n += 1
+            if n: json.dump(c, open(p, "w"))
+    except Exception as e: print("purge_bad_mhz:", e)
+
 if __name__ == "__main__":
+    purge_bad_mhz()
     subprocess.call(["pkill", "-x", "rtl_fm"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)   # a fresh start owns the dongle (restart_self already waited for silence)
     for _ in range(30):
         if subprocess.call(["pgrep", "-x", "rtl_fm"], stdout=subprocess.DEVNULL) != 0: break
