@@ -1,6 +1,6 @@
 {
  "version": 1,
- "checked": "2026-11-26",
+ "checked": "2026-12-11",
  "timezone": "America/Toronto",
  "about": "GTA amateur radio nets, club meetings and dated events. Edited by hand or by the weekly schedule check; the dashboard works out what is on now.",
  "clubs": {
@@ -15,7 +15,7 @@
    "name": "Toronto ARC",
    "area": "North York",
    "url": "https://torarc.ca/",
-   "about": "Toronto Amateur Radio Club, callsign VE3TNC (repeater 147.270). Publishes meetings, no nets of its own. Coming up per their site: November AGM and elections, December Christmas pot-luck - dates not posted yet."
+   "about": "Toronto Amateur Radio Club, callsign VE3TNC (repeater 147.270). Publishes meetings, no nets of its own. Next meeting per their site: Thursday 17 December 2026, the annual Christmas pot-luck dinner."
   },
   "sarc": {
    "name": "Scarborough ARC",
@@ -110,7 +110,7 @@
    "tone": "103.5",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "daily morning round-table"
   },
   {
@@ -130,7 +130,7 @@
    "tone": "103.5",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": ""
   },
   {
@@ -150,7 +150,7 @@
    "tone": "103.5",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "7 to 9 pm"
   },
   {
@@ -170,7 +170,7 @@
    "tone": "103.5",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "club news, then a round-table on the questions of the week"
   },
   {
@@ -190,7 +190,7 @@
    "tone": "",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "also on 446.025 - simplex, so only nearby stations will be heard"
   },
   {
@@ -210,7 +210,7 @@
    "tone": "127.3",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "linked across Canada; VE3SKY 146.985 is the backup"
   },
   {
@@ -230,7 +230,7 @@
    "tone": "",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "shortwave (SSB) - this receiver and antenna do not cover it",
    "rx": false
   },
@@ -257,7 +257,7 @@
    "tone": "103.5",
    "conf": "site",
    "src": "yrarc",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "nightly, except the club's meeting night (1st Tuesday, Sep to Jun); also on VE3YRC 444.225",
    "skip": [
     "1st Tue"
@@ -282,7 +282,7 @@
    "tone": "103.5",
    "conf": "site",
    "src": "yrarc",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "technical discussion, 4 to 5 pm"
   },
   {
@@ -302,7 +302,7 @@
    "tone": "103.5",
    "conf": "site",
    "src": "sarc",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": ""
   },
   {
@@ -322,7 +322,7 @@
    "tone": "103.5",
    "conf": "site",
    "src": "sarc",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": ""
   },
   {
@@ -342,7 +342,7 @@
    "tone": "103.5",
    "conf": "rac",
    "src": "rac",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "also on 443.550"
   },
   {
@@ -362,7 +362,7 @@
    "tone": "103.5",
    "conf": "rac",
    "src": "rac",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": ""
   },
   {
@@ -382,7 +382,7 @@
    "tone": "103.5",
    "conf": "rac",
    "src": "rac",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "pictures sent as audio tones"
   },
   {
@@ -402,7 +402,7 @@
    "tone": "110.9",
    "conf": "rac",
    "src": "rac",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "not on the first Tuesday (club meeting night)",
    "skip": [
     "1st Tue"
@@ -426,7 +426,7 @@
    "tone": "103.5",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": ""
   },
   {
@@ -447,7 +447,7 @@
    "tone": "156.7",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": ""
   },
   {
@@ -467,7 +467,7 @@
    "tone": "",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "VA3FVL - simplex, so only nearby stations will be heard"
   },
   {
@@ -858,7 +858,7 @@
    "tone": "103.5",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "special event net, 10:30 to 11:30 am; the page does not name the frequency - Skywide nets are held on VE3SKY"
   },
   {
@@ -872,22 +872,8 @@
    "where": "Etobicoke Civic Centre, 399 The West Mall, and online",
    "conf": "site",
    "src": "skywide",
-   "checked": "2026-11-26",
+   "checked": "2026-12-11",
    "note": "second Monday of the month; doors 6 pm (main doors lock after 6). A holiday can move it by a week - check the club page."
-  },
-  {
-   "id": "sky-dinner-2026",
-   "name": "Skywide Holiday Dinner",
-   "club": "skywide",
-   "kind": "social",
-   "date": "2026-12-05",
-   "start": "17:30",
-   "mins": 180,
-   "where": "Connaught Masonic Hall",
-   "conf": "site",
-   "src": "skywide",
-   "checked": "2026-11-26",
-   "note": "doors 5:30, dinner 6:00; RSVP on the club site"
   },
   {
    "id": "tarc-meeting",
@@ -914,6 +900,20 @@
    "src": "tarc",
    "checked": "2026-11-11",
    "note": "third Thursday is worked out from the club's last two published meetings (Sep 18 2025, Oct 15 2026) - check torarc.ca before going"
+  },
+  {
+   "id": "tarc-meeting-2026-12-17",
+   "name": "Toronto ARC meeting - Christmas pot-luck dinner",
+   "club": "tarc",
+   "kind": "meeting",
+   "date": "2026-12-17",
+   "start": "19:15",
+   "mins": 105,
+   "where": "Edithvale Community Centre (Banquet Room, ground floor), 131 Finch Ave W, and online",
+   "conf": "site",
+   "src": "tarc",
+   "checked": "2026-12-11",
+   "note": "7:15 to 9:00 pm, room opens 7:00; annual Christmas pot-luck - the club asks attendees to say what they will bring"
   }
  ]
 }
