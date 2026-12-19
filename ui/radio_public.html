@@ -5,13 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Toronto Radio Ops</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{
-  --bg:#0a0c0f; --bg2:#0e1115; --panel:#111418; --line:#232830; --line2:#323944;
-  --text:#e6e8eb; --dim:#8b939d; --faint:#4b535d;
-  --cyan:#4d9fff; --amber:#f5a623; --red:#e5372f; --green:#3fb950; --violet:#9d8cff;
-  --sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Helvetica Neue',Inter,'Segoe UI',Roboto,sans-serif;
-  --mono:var(--sans); --cond:var(--sans); --fig:'SF Mono',ui-monospace,Menlo,monospace;
+  --bg:#0c1220; --bg2:#0f1626; --panel:#141c2d; --line:#25314a; --line2:#33425f;
+  --text:#f4efe4; --dim:#9aa4b6; --faint:#5f6b80;
+  --cyan:#7fb0ff; --amber:#c9a85c; --red:#ef6b6b; --green:#4cc38a; --violet:#a99cff; --gold2:#e3c98d;
+  --sans:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',sans-serif;
+  --mono:var(--sans); --cond:var(--sans); --fig:var(--sans);
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.35;-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1}
@@ -20,35 +22,35 @@ button{font-family:inherit;color:inherit;background:none;border:0;cursor:pointer
 a{color:var(--cyan)}
 
 /* ---------- top bar ---------- */
-.top{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:stretch;gap:0;border-bottom:1px solid var(--line);background:#0d1014;position:relative;z-index:5;border-top:3px solid var(--amber)}
+.top{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:stretch;gap:0;border-bottom:1px solid var(--line);background:#0a0f1b;position:relative;z-index:5}
 .brand{display:flex;flex-direction:column;justify-content:center;line-height:1;padding:10px 18px;border-right:1px solid var(--line)}
-.brand b{font-weight:700;font-size:15px;letter-spacing:.16em;color:#fff}
-.brand span{font-size:10px;letter-spacing:.18em;color:var(--amber);margin-top:6px;font-weight:600}
+.brand b{font-weight:700;font-size:17px;letter-spacing:.01em;color:var(--text)}
+.brand span{font-size:10.5px;letter-spacing:.2em;color:var(--amber);margin-top:6px;font-weight:600}
 .strip{display:flex;min-width:0;overflow:hidden}
 .cell{display:flex;flex-direction:column;justify-content:center;gap:5px;padding:8px 14px;border-right:1px solid var(--line);min-width:0;flex:none;text-align:left;font:inherit;color:inherit;background:none}
 .cell small{display:flex;align-items:center;gap:6px;font-size:10px;font-weight:600;letter-spacing:.14em;color:var(--dim)}
-.cell b{font-family:var(--fig);font-size:12.5px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cell b{font-family:var(--sans);font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #pills .cell:nth-child(2){flex:1 1 0;max-width:420px;min-width:120px}
 button.cell{cursor:pointer}button.cell:hover{background:#151a20}
-.pill{display:flex;align-items:center;gap:7px;padding:5px 10px;border:1px solid var(--line);border-radius:2px;font-size:12px;letter-spacing:.02em;color:var(--dim);background:rgba(8,16,25,.7);white-space:nowrap}
+.pill{display:flex;align-items:center;gap:7px;padding:5px 11px;border:1px solid var(--line);border-radius:999px;font-size:12px;letter-spacing:.02em;color:var(--dim);background:rgba(8,16,25,.7);white-space:nowrap}
 .pill b{color:var(--text);font-weight:500}
-.dot{width:7px;height:7px;border-radius:1px;background:var(--faint);flex:none}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none}
 .dot.g{background:var(--green);color:var(--green);animation:pulse 1.8s infinite}
 .dot.a{background:var(--amber);color:var(--amber)}
 .dot.r{background:var(--red);color:var(--red);animation:pulse 1s infinite}
 .dot.c{background:var(--cyan);color:var(--cyan)}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
-.clockbox{display:grid;grid-template-columns:auto auto;grid-template-rows:1fr auto;column-gap:0;line-height:1;border-left:1px solid var(--line);background:#07090b}
+.clockbox{display:grid;grid-template-columns:auto auto;grid-template-rows:1fr auto;column-gap:0;line-height:1;border-left:1px solid var(--line);background:#080c16}
 .ck{padding:8px 16px 4px;border-right:1px solid var(--line)}.ck.z{border-right:0}
 .ck small{display:block;font-size:10px;font-weight:600;letter-spacing:.14em;color:var(--dim);margin-bottom:5px}
-.clock{font-family:var(--fig);font-weight:500;font-size:26px;color:var(--amber);letter-spacing:.04em}
+.clock{font-family:var(--sans);font-weight:600;font-size:26px;color:var(--gold2);letter-spacing:.02em}
 .clock.zc{color:var(--text);font-size:26px}
 .date{grid-column:1 / -1;font-size:10px;font-weight:600;letter-spacing:.14em;color:var(--dim);padding:5px 16px 7px;border-top:1px solid var(--line);text-transform:uppercase}
 
 /* ---------- nav ---------- */
-.nav{display:flex;gap:0;padding:0 8px;border-bottom:1px solid var(--line);background:#0d1014}
-.nav button{font-size:12px;font-weight:600;letter-spacing:.14em;padding:11px 18px;color:var(--dim);border-bottom:2px solid transparent}
-.nav button.on{color:#fff;border-bottom-color:var(--amber)}
+.nav{display:flex;gap:0;padding:0 8px;border-bottom:1px solid var(--line);background:#0a0f1b}
+.nav button{font-size:13px;font-weight:600;letter-spacing:.04em;padding:12px 18px;color:var(--dim);border-bottom:2px solid transparent}
+.nav button.on{color:var(--gold2);border-bottom-color:var(--amber)}
 .nav .sp{flex:1}
 .nav a{align-self:center;font-size:11px;letter-spacing:.12em;color:var(--dim);text-decoration:none;padding:4px 8px;border:1px solid var(--line);border-radius:3px}
 
@@ -61,9 +63,9 @@ main{height:calc(100% - 96px - 56px);min-height:0}
   grid-template-areas:"now map air" "fire map trans" "fire calls trans";gap:10px;padding:10px 12px;min-height:0}
 #p-now{grid-area:now}#p-fire{grid-area:fire}#p-map{grid-area:map}#p-calls{grid-area:calls}#p-air{grid-area:air}#p-trans{grid-area:trans}
 .col{display:contents}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:2px;display:flex;flex-direction:column;min-height:0;position:relative;overflow:hidden}
-.ph{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);background:#0c0f12;font-weight:600;font-size:11px;letter-spacing:.14em;color:#c9ced4;text-transform:uppercase}
-.ph .n{color:var(--amber);font-family:var(--fig);font-weight:500}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.18);display:flex;flex-direction:column;min-height:0;position:relative;overflow:hidden}
+.ph{display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid var(--line);background:transparent;font-weight:600;font-size:11px;letter-spacing:.16em;color:var(--dim);text-transform:uppercase}
+.ph .n{color:var(--amber);font-weight:700}
 body.alert #p-fire{border-color:var(--red)}
 body.alert #p-fire .ph{color:#fff;background:var(--red)}body.alert #p-fire .ph .n,body.alert #p-fire .ph .r{color:#fff}
 .freq,.clock,.row .t,.tag{font-variant-numeric:tabular-nums}
@@ -115,9 +117,9 @@ details.dg .freqs .row{padding:5px 0;grid-template-columns:auto 1fr auto}
 .scanbar .st{font-size:12px;color:var(--dim)}
 .btn.on{border-color:var(--green);color:var(--green)}
 body.remote .play,body.remote [data-act],body.remote .nowbtns,body.remote .scanbar,body.remote .nav a,body.remote #p-ctl,body.remote #p-log{display:none!important}
-body.remote .row{grid-template-columns:1fr auto}body.remote details.dg .freqs{padding-left:24px}
+body.remote .row:has(> .play){grid-template-columns:1fr auto}body.remote details.dg .freqs{padding-left:24px}
 #feedage{display:none}body.remote #feedage{display:flex}body.remote #sharebtn{display:none!important}
-.tag{font-size:10px;font-weight:600;letter-spacing:.04em;padding:2px 7px;border-radius:999px;border:1px solid var(--line2);color:var(--dim);white-space:nowrap}
+.tag{font-size:10px;font-weight:600;letter-spacing:.04em;padding:2px 8px;justify-self:start;align-self:center;border-radius:999px;border:1px solid var(--line2);color:var(--dim);white-space:nowrap}
 .tag.g{color:var(--green);border-color:rgba(61,255,162,.5)}
 .tag.r{color:var(--red);border-color:rgba(255,61,85,.5)}
 .tag.a{color:var(--amber);border-color:rgba(255,182,39,.5)}
@@ -207,7 +209,7 @@ pre.log{margin:0;padding:12px;font-family:var(--fig);font-size:11px;color:var(--
 </head>
 <body>
 <header class="top">
-  <div class="brand"><b>TORONTO RADIO OPERATIONS</b><span>SDR SCANNER · ETOBICOKE NODE</span></div>
+  <div class="brand"><b>Toronto Radio</b><span>LIVE OPERATIONS</span></div>
   <div class="strip"><div id="pills" style="display:contents"></div><span class="cell" id="feedage"></span><button class="cell" id="sharebtn" title="mattlock.ca/radio is fed only while you listen. Tap for a 2-hour scan that shares everything even when you are not listening." style="cursor:pointer;font:inherit"></button></div>
   <div class="clockbox"><div class="ck"><small>LOCAL</small><div class="clock" id="clock">--:--:--</div></div><div class="ck z"><small>ZULU</small><div class="clock zc" id="zulu">--:--</div></div><div class="date" id="date"></div></div>
 </header>

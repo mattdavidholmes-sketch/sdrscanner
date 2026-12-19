@@ -1,29 +1,84 @@
-/* (19 Dec 2026) Operations-centre look for the classic app (24 / agency style): flat graphite, hairlines, amber accent, square corners.
-   Same page, same tabs, same channels, same buttons as http://localhost:8765. Served at /ops; the classic page at / is never changed by this file. */
-:root{--bg:#0a0c0f;--bg2:#0e1115;--card:#111418;--card2:#161a1f;--line:#232830;--ink:#e6e8eb;--mute:#9aa2ac;--dim:#626a74;
-  --acc:#3fb950;--acc2:#4d9fff;--warn:#f5a623;--red:#e5372f;--mono:"SF Mono",ui-monospace,Menlo,monospace}
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+/* (19 Dec 2026) "Luxury, easy to read": deep navy, warm ivory text, champagne-gold accent, one refined typeface (Plus Jakarta Sans).
+   Layout in the manner of D-Tools Cloud: a fixed sidebar for the sections, a clean top bar, calm cards.
+   Same page, same tabs, same channels, same buttons as http://localhost:8765. Served at /ops only; / is never changed by this file. */
+:root{
+  --bg:#0c1220; --bg2:#0f1626; --card:#141c2d; --card2:#1a2438; --line:#25314a; --ink:#f4efe4; --mute:#b3bccb; --dim:#7d889c;
+  --acc:#4cc38a; --acc2:#7fb0ff; --warn:#d9b26a; --red:#ef6b6b;
+  --gold:#c9a85c; --gold2:#e3c98d; --side:#0a0f1b;
+  --mono:"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,sans-serif;
+}
 html,body{background:var(--bg)}
-body{border-top:3px solid var(--warn);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;font-feature-settings:"tnum" 1}
-/* square, flat surfaces */
-.card,.tile,.netcard,.mon,details,table,.tablewrap,.chip,.pill,button,input,select,.tag,.seg{border-radius:2px!important}
-.card,.tile,.netcard,.mon{background:var(--card)!important;border:1px solid var(--line)!important;box-shadow:none!important}
-/* section labels read like a console */
-.tile .sv,.card .sv,th{letter-spacing:.12em;text-transform:uppercase;font-size:10px!important;font-weight:600}
-/* tabs: white label, amber underline */
-.tabs{border-bottom:1px solid var(--line)}
-.tabs button{letter-spacing:.1em;text-transform:uppercase;font-size:12px!important;font-weight:600}
-.tabs button.on{color:#fff!important;background:transparent!important;box-shadow:inset 0 -2px 0 var(--warn)!important}
-/* chips */
-.chip.on{background:#1b2028!important;color:#fff!important;border-color:var(--warn)!important}
-/* inputs */
-input,select,textarea{background:#0d1014!important;border-color:var(--line)!important;color:var(--ink)!important}
-input:focus,select:focus{outline:none;border-color:var(--warn)!important}
-/* tables */
-th{color:var(--dim)!important}
-tr:hover td{background:#13171c}
-/* numbers read as instruments */
-.big,.num,.freq,.tile b{font-family:var(--mono)}
-::selection{background:rgba(245,166,35,.35)}
-/* the tab row scrolls sideways on narrow screens: a thin dark scrollbar, not a white bar */
-.tabs{scrollbar-width:thin;scrollbar-color:#2a3038 transparent}
-.tabs::-webkit-scrollbar{height:4px}.tabs::-webkit-scrollbar-track{background:transparent}.tabs::-webkit-scrollbar-thumb{background:#2a3038;border-radius:2px}
+body{font-family:"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;font-size:14.5px;letter-spacing:.005em;
+  font-feature-settings:"tnum" 1,"lnum" 1;color:var(--ink);-webkit-font-smoothing:antialiased}
+b,strong,h1,h2,h3,h4{font-weight:600}
+h1,h2,h3{letter-spacing:-.01em}
+.sv,.sub{color:var(--mute)}
+
+/* ---- sidebar layout (desktop and iPad landscape) ---- */
+#lux-side{display:none}
+@media (min-width:1000px){
+  #lux-side{display:flex;flex-direction:column;position:fixed;left:0;top:0;bottom:0;width:236px;z-index:40;background:var(--side);border-right:1px solid #1c263b;padding:22px 14px 18px}
+  body.lux .app{padding-left:236px}
+  body.lux .player{left:236px!important}
+  body.lux main > .tabs{display:none!important}
+  body.lux header > div:first-child{display:none}
+}
+#lux-side .lb{padding:0 10px 22px;border-bottom:1px solid #1c263b;margin-bottom:14px}
+#lux-side .lb b{display:block;font-size:17px;font-weight:700;letter-spacing:.01em;color:var(--ink)}
+#lux-side .lb span{display:block;margin-top:5px;font-size:10.5px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--gold)}
+#lux-side .lb small{display:block;margin-top:8px;font-size:11.5px;color:var(--dim)}
+#lux-side nav{display:flex;flex-direction:column;gap:2px;overflow:auto}
+#lux-side .grp{margin:16px 10px 6px;font-size:10.5px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:#5f6b80}
+#lux-side nav button,#lux-side nav a{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:11px;width:100%;padding:9px 12px;border-radius:8px;font-size:14px;font-weight:500;color:#c3cad6;cursor:pointer;text-decoration:none}
+#lux-side nav button:hover,#lux-side nav a:hover{background:#121a2b;color:var(--ink)}
+#lux-side nav button.on{background:linear-gradient(90deg,rgba(201,168,92,.16),rgba(201,168,92,.04));color:var(--gold2);box-shadow:inset 2px 0 0 var(--gold)}
+#lux-side nav .ic{width:18px;height:18px;flex:none;opacity:.85}
+#lux-side nav .ct{margin-left:auto;font-size:11px;color:var(--dim);font-weight:500}
+#lux-side .foot{margin-top:auto;padding:14px 10px 0;border-top:1px solid #1c263b;font-size:11.5px;color:var(--dim);line-height:1.5}
+#lux-side .foot button{all:unset;cursor:pointer;display:block;width:100%;box-sizing:border-box;margin-top:8px;padding:9px 12px;border:1px solid #2a3550;border-radius:8px;color:var(--gold2);font-weight:600;font-size:12.5px;text-align:center}
+#lux-side .foot button:hover{background:#121a2b}
+
+/* ---- top bar ---- */
+header{background:rgba(12,18,32,.92)!important;border-bottom:1px solid var(--line)!important;padding:12px 24px!important;gap:10px!important}
+header .pill{border-radius:999px!important;padding:6px 12px!important;font-size:12px!important;font-weight:600;letter-spacing:.02em;background:var(--card)!important;border:1px solid var(--line)!important}
+header .ghost,header .btnlink{border-radius:8px!important}
+.seg{border-radius:9px!important;overflow:hidden}
+
+/* ---- cards and tiles ---- */
+main{padding:22px 28px 150px!important;max-width:1480px!important}
+.card,.tile,.netcard{background:var(--card)!important;border:1px solid var(--line)!important;border-radius:12px!important;box-shadow:0 1px 0 rgba(255,255,255,.02) inset,0 8px 24px rgba(0,0,0,.18)!important}
+.tile b,.tile .big{font-weight:600!important;letter-spacing:-.01em}
+.tiles .tile .sv,.tile .sub{font-size:11px!important;letter-spacing:.12em;text-transform:uppercase;font-weight:600;color:var(--dim)!important}
+.band{background:var(--card)!important;border:1px solid var(--line)!important;border-radius:999px!important}
+
+/* ---- buttons, chips, inputs ---- */
+button,.btnlink{border-radius:8px}
+button:hover{background:#1c2740!important;border-color:#33425f!important}
+button.pri,.play{background:var(--acc)!important;border-color:var(--acc)!important;color:#06160d!important}
+.chip{border-radius:999px!important;border-color:var(--line)!important;font-weight:500}
+.chip.on{background:var(--gold)!important;border-color:var(--gold)!important;color:#1a1408!important;font-weight:600}
+input,select,textarea{background:#0f1626!important;border:1px solid var(--line)!important;border-radius:8px!important;color:var(--ink)!important;font-family:inherit!important}
+input:focus,select:focus{outline:none;border-color:var(--gold)!important;box-shadow:0 0 0 3px rgba(201,168,92,.18)}
+.tag{border-radius:999px!important;font-weight:600}
+
+/* ---- tables and lists ---- */
+table{border-collapse:separate;border-spacing:0}
+th{font-size:11px!important;letter-spacing:.12em;text-transform:uppercase;font-weight:600;color:var(--dim)!important;border-bottom:1px solid var(--line)!important}
+td{border-bottom:1px solid rgba(37,49,74,.6)!important}
+tr:hover td{background:rgba(201,168,92,.04)}
+
+/* ---- the player bar ---- */
+.player{background:rgba(10,15,27,.96)!important;border-top:1px solid var(--line)!important;box-shadow:0 -10px 30px rgba(0,0,0,.3)}
+.player .freq{font-weight:700;letter-spacing:-.01em;color:var(--ink)}
+.player .name{color:var(--gold2)}
+
+/* ---- tabs row (phones and narrow windows keep it) ---- */
+.tabs{border-bottom:1px solid var(--line)!important;scrollbar-width:thin;scrollbar-color:#2a3550 transparent}
+.tabs::-webkit-scrollbar{height:4px}.tabs::-webkit-scrollbar-thumb{background:#2a3550;border-radius:2px}
+.tabs button{font-weight:600!important}
+.tabs button.on{color:var(--gold2)!important;background:transparent!important;box-shadow:inset 0 -2px 0 var(--gold)!important}
+::selection{background:rgba(201,168,92,.35)}
+/* tile labels wrap instead of cutting off */
+.tiles .tile .sv,.tile .sub{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;line-height:1.35}
+.tiles{gap:12px!important}

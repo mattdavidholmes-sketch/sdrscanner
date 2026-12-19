@@ -1,19 +1,37 @@
-<!-- (19 Dec 2026) added to the classic app at /ops only: the mattlock.ca/radio 2-hour scan button and a link to the city overview -->
+<!-- (19 Dec 2026) added to the classic app at /ops only: a sidebar for the same tabs (D-Tools style), the mattlock.ca/radio 2-hour scan button, a link to the city overview.
+     The sidebar only presses the page's own tab buttons, so everything behaves exactly as on http://localhost:8765. -->
 <script>
 (function(){
-  var CTL=location.protocol+'//'+location.hostname+':8766', S=null;
-  var b=document.createElement('button'); b.id='radiobtn'; b.className='ghost';
-  b.title='mattlock.ca/radio is fed only while you listen. Tap for a 2-hour scan that shares everything even when you are not listening.';
-  b.style.cssText='margin-left:8px;white-space:nowrap';
-  var o=document.createElement('a'); o.href='/overview'; o.className='ghost'; o.textContent='City overview'; o.style.cssText='margin-left:8px;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;padding:6px 12px;border:1px solid var(--line);border-radius:10px;color:var(--ink)';
-  function paint(){ if(!S){b.textContent='mattlock.ca/radio: feed off';return;}
-    var left=S.boost_until?Math.max(0,S.boost_until-Date.now()/1000):0;
-    b.textContent= left>0 ? ('2-hour scan: '+Math.round(left/60)+' min left (stop)') : (S.listening?'mattlock.ca/radio: live while listening':'mattlock.ca/radio: resting - start 2-hour scan'); }
-  /* same-origin door first (/api/radiofeed), the feed's own port second */
+  var ICON={freq:'M3 12h3l3-8 4 16 3-8h5',dir:'M4 5h16M4 12h16M4 19h10',nets:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',qso:'M5 4h14v12H8l-3 3z',
+    radio:'M4 9h16v11H4zM8 9l9-5M8 14h3',recs:'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3',digital:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+    map:'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14',air:'M2 13l20-6-6 7 2 6-4-4-5 3 1-5z',debug:'M12 8v5M12 16h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'};
+  function svg(k){return '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+(ICON[k]||ICON.dir)+'"/></svg>';}
+  var CTL=location.protocol+'//'+location.hostname+':8766', S=null, rb=null;
   function ask(q){ return fetch('/api/radiofeed'+(q?'?hours='+q:''),{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json();}).catch(function(){ return fetch(CTL+(q?'/boost?hours='+q:'/status'),{cache:'no-store'}).then(function(r){return r.json();}); }); }
+  function paint(){ if(!rb)return; if(!S){rb.textContent='mattlock.ca/radio · feed off';return;}
+    var left=S.boost_until?Math.max(0,S.boost_until-Date.now()/1000):0;
+    rb.textContent= left>0 ? ('2-hour scan · '+Math.round(left/60)+' min left · stop') : (S.listening?'mattlock.ca/radio · live while listening':'Start 2-hour scan'); }
   function status(){ ask('').then(function(j){S=j&&!j.error?j:null;paint();}).catch(function(){S=null;paint();}); }
-  b.onclick=function(){ var on=S&&S.boost_until>Date.now()/1000; ask(on?'0':'2').then(function(j){S=j;paint();}).catch(function(){alert('The mattlock.ca/radio feed is not running on this Mac.');}); };
-  function place(){ var st=document.getElementById('status'); var host=st&&st.parentElement; if(!host){setTimeout(place,500);return;} host.appendChild(b); host.appendChild(o); status(); setInterval(status,15000); }
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',place); else place();
+  function build(){
+    var tabs=document.querySelector('main > .tabs'); if(!tabs){setTimeout(build,400);return;}
+    document.body.classList.add('lux');
+    var side=document.createElement('aside'); side.id='lux-side';
+    var hdr=document.querySelector('header > div:first-child'); var sub=hdr?hdr.querySelector('.sub,.sv,small'):null;
+    side.innerHTML='<div class="lb"><b>SDR Scanner</b><span>Toronto Radio</span><small id="lux-sub"></small></div><nav id="lux-nav"><div class="grp">Listen</div></nav><div class="foot"><div>Live on mattlock.ca/radio while you listen.</div><button id="lux-radio"></button><button id="lux-over">City overview</button></div>';
+    document.body.appendChild(side);
+    var nav=side.querySelector('#lux-nav'), order=['freq','dir','digital','air','map','nets','qso','radio','recs','debug'], groups={freq:'Listen',air:'Air & map',nets:'Amateur',recs:'Records'};
+    var btns={}; tabs.querySelectorAll('button[data-t]').forEach(function(b){btns[b.dataset.t]=b;});
+    order.concat(Object.keys(btns).filter(function(k){return order.indexOf(k)<0;})).forEach(function(k){ var b=btns[k]; if(!b)return;
+      if(groups[k]&&k!=='freq'){var g=document.createElement('div');g.className='grp';g.textContent=groups[k];nav.appendChild(g);}
+      var n=document.createElement('button'); n.dataset.t=k; var label=b.childNodes[0]?b.childNodes[0].textContent.trim():b.textContent.trim(); var cnt=b.querySelector('.tag');
+      n.innerHTML=svg(k)+'<span>'+label+'</span>'+(cnt?'<span class="ct" data-ct="'+k+'">'+cnt.textContent+'</span>':''); n.onclick=function(){b.click();window.scrollTo({top:0,behavior:'smooth'});}; nav.appendChild(n); });
+    function sync(){ nav.querySelectorAll('button[data-t]').forEach(function(n){ var b=btns[n.dataset.t]; n.classList.toggle('on',!!(b&&b.classList.contains('on'))); var c=b&&b.querySelector('.tag'), s=n.querySelector('.ct'); if(c&&s)s.textContent=c.textContent; });
+      var src=document.querySelector('header > div:first-child'); var t=src?src.textContent.replace('SDR Scanner','').trim():''; var ls=document.getElementById('lux-sub'); if(ls)ls.textContent=t; }
+    new MutationObserver(sync).observe(tabs,{subtree:true,attributes:true,childList:true,characterData:true}); setInterval(sync,5000); sync();
+    rb=side.querySelector('#lux-radio'); rb.onclick=function(){ var on=S&&S.boost_until>Date.now()/1000; ask(on?'0':'2').then(function(j){S=j;paint();}).catch(function(){alert('The mattlock.ca/radio feed is not running on this Mac.');}); };
+    side.querySelector('#lux-over').onclick=function(){location.href='/overview';};
+    status(); setInterval(status,15000);
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',build); else build();
 })();
 </script>

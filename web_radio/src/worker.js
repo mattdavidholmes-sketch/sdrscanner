@@ -12,7 +12,7 @@ const page = (title, body, status) => new Response(`<!doctype html><html lang="e
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#05080d;color:#e6f1f8;font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif}
 .c{max-width:460px;margin:24px;padding:32px 34px;background:#0a1320;border:1px solid #13314a;border-radius:16px} h1{font-size:20px;margin:0 0 10px} p{margin:0 0 10px;color:#7f9bb0}</style></head><body><div class="c">${body}</div></body></html>`,
   { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" } });
-const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://cdnjs.cloudflare.com; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'none'";
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://cdnjs.cloudflare.com; connect-src 'self'; font-src 'self' data: https://fonts.gstatic.com; frame-ancestors 'none'; base-uri 'self'; form-action 'none'";
 
 export default {
   async fetch(req, env) {
