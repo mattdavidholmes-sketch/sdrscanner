@@ -1739,6 +1739,15 @@ def monitor_list(cat="All", minutes=30, limit=30):
         except Exception: pass
         for c in more:
             if round(c[0], 4) not in have and round(c[0], 4) not in lo: cand.append((c[0], c[1], c[2])); have.add(round(c[0], 4))
+    if cat == "Retail":
+        # (19 Dec 2026) the stores and malls from the licence file are scanned whether or not the sweep has heard them yet - analog ones only
+        have = {round(c[0], 4) for c in cand}
+        try:
+            import dashboard2 as _d2
+            for m, (nm, svc, dig) in sorted(_d2.retail_channels().items()):
+                if dig or round(m, 4) in have or round(m, 4) in lo or digital_freq(m): continue
+                cand.append((m, "fm", nm)); have.add(round(m, 4))
+        except Exception as ex: log(f"retail monitor list: {ex}")
     # (v239) One station is one channel. The sweep files a strong station under the neighbouring bin as well ("145.12 R" beside VE3WOO
     # on 145.110; 451.185 beside the licensed 451.1875; 463.96 beside 463.9625) and the Monitor decoded both: in a day and a half the
     # copy of VE3WOO, 10 kHz off the repeater, opened 948 times without giving clean speech once. Taken best first - a real name

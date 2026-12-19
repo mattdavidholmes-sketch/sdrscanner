@@ -557,6 +557,25 @@ def bank_merge(live):
             nm = next((n for m, _, n in getattr(v1, "WALKIES", []) if abs(r["mhz"] - m) < 0.0013), None)
             if nm and placeholder_name(r.get("name")): r["name"] = walkie_name(r["mhz"], nm)
             if nm: r["cat"] = walkie_cat(r["mhz"]); r["service"] = r.get("service") or walkie_service(r["mhz"])
+    # (19 Dec 2026) Retail: the stores and malls Matt actually hears on the UV-32, from the ISED licence file (Home Depot, Canadian Tire, Costco,
+    # Walmart, Shoppers, Winners, Sherway, Yorkdale, Dufferin Mall, the Stockyards...). Listed whether or not the sweep has banked them yet.
+    have = [r["mhz"] for r in out]
+    for r in out:
+        if r.get("cat") == "Retail" and re.search(r"\bitin|^CP |^CN |railway|\bgo transit|porter", (r.get("name") or "") + " " + (r.get("service") or ""), re.I) and not r.get("retail"):
+            r["cat"] = "Railway" if re.search(r"^CP |^CN |railway|go transit|porter", r.get("name") or "", re.I) else "Business"
+    for m, (nm, svc, dig) in retail_channels().items():
+        hit = next((r for r in out if abs(r["mhz"] - m) < 0.0013), None)
+        if hit:
+            if hit.get("cat") in ("Business", "Other", "", None) or placeholder_name(hit.get("name")):
+                hit["cat"] = "Retail"
+                if placeholder_name(hit.get("name")) or not hit.get("name"): hit["name"] = nm
+                if not hit.get("service"): hit["service"] = svc
+            continue
+        e = data.get(f"{m:.4f}") or {}
+        out.append({"rank": 9700, "mhz": m, "name": nm, "service": svc, "mode": "DMR" if dig else "NFM", "snr": e.get("best_snr", 0), "busy": 0, "uv32": not dig,
+                    "tone": e.get("tone", ""), "score": 0, "hours": {}, "last": "", "first": "", "recent": 0, "cont": False, "cat": "Retail", "ver": "DIGITAL" if dig else (e.get("ver", "") if e.get("ver") != "DATA" else ""),
+                    "wide": False, "heard_ts": e.get("last_heard", 0), "voice_ts": e.get("voice_ts", 0), "age_min": None, "times": e.get("times", 0), "live": False, "banked": bool(e),
+                    "vrank": 0, "heard_sort": (e.get("voice_ts") or e.get("last_heard") or 0) - 2e9, "retail": True, **({"target": f"dmr:{m:.4f}"} if dig else {})})
     for r in out:                                                         # (19 Dec 2026) Union Station and every rail channel under the Railway chip, however it was filed
         if r.get("cat") not in ("Digital", "Airport") and re.search(r"\b(VIA|Union|TTR|CN ?\d|CP ?\d|GO ?\d|RTC|Metrolinx|Railway|Rail|Yard|Sub|Canpa|Galt|Oakville Sub|Kingston Sub|MacTier|Porters?)\b", r.get("name") or "", re.I) and not re.search(r"Porter Airlines|PORTER$", r.get("name") or "", re.I):
             r["cat"] = "Railway"
@@ -579,6 +598,57 @@ def tone_with_code(t):
     except ValueError: return t
     i = next((k for k, c in enumerate(CTCSS_CODES, 1) if abs(c - f) < 0.35), None)
     return f"{t} · privacy code {i}" if i else t
+
+_RETAIL_LIC = {"key": None, "val": {}}
+RETAIL_RE = re.compile(r"home depot|canadian tire|costco|wal-?mart|loblaw|no frills|best buy|ikea|lowe'?s|rona|sherway|yorkdale|eaton centre|cadillac fairview|oxford properties|cloverdale|square one|dufferin mall|metro ontario|sobeys|longo|shoppers drug|lcbo|staples|winners|hudson'?s bay|cineplex|superstore|sport ?chek|princess auto|indigo|dollarama|giant tiger|humbertown|woodbine entertainment|vaughan mills|bramalea|erin mills|fairview mall|scarborough town|bayview village|don mills|stockyards|galleria|rio-?can|quadreal|ivanhoe|first capital|smartcentres|cf |mall", re.I)
+RETAIL_BRANDS = [("home depot", "Home Depot"), ("canadian tire", "Canadian Tire"), ("costco", "Costco"), ("wal-mart", "Walmart"), ("walmart", "Walmart"), ("lowe", "Lowe's"), ("rona", "RONA"),
+    ("shoppers drug", "Shoppers Drug Mart"), ("winners", "Winners"), ("cineplex", "Cineplex"), ("dufferin mall", "Dufferin Mall"), ("yorkdale", "Yorkdale"), ("sherway", "CF Sherway Gardens"),
+    ("eaton centre", "CF Toronto Eaton Centre"), ("fairview mall", "CF Fairview Mall"), ("scarborough town", "Scarborough Town Centre"), ("bayview village", "Bayview Village"), ("don mills", "Shops at Don Mills"),
+    ("stockyards", "Stockyards"), ("vaughan mills", "Vaughan Mills"), ("square one", "Square One"), ("dixie outlet", "Dixie Outlet Mall"), ("westwood mall", "Westwood Mall"), ("woodbine entertainment", "Woodbine Racetrack"),
+    ("cloverdale", "Cloverdale Mall"), ("humbertown", "Humbertown"), ("galleria", "Galleria"), ("bramalea", "Bramalea City Centre"), ("erin mills", "Erin Mills Town Centre"), ("ikea", "IKEA"), ("best buy", "Best Buy"),
+    ("staples", "Staples"), ("lcbo", "LCBO"), ("hudson", "Hudson's Bay"), ("loblaw", "Loblaws"), ("no frills", "No Frills"), ("superstore", "Real Canadian Superstore"), ("sobeys", "Sobeys"), ("longo", "Longo's"), ("metro ontario", "Metro"),
+    ("sport chek", "Sport Chek"), ("sportchek", "Sport Chek"), ("princess auto", "Princess Auto"), ("indigo", "Indigo"), ("dollarama", "Dollarama"), ("giant tiger", "Giant Tiger"),
+    ("cadillac fairview", "Cadillac Fairview"), ("oxford", "Oxford Properties"), ("quadreal", "QuadReal"), ("riocan", "RioCan"), ("smartcentres", "SmartCentres"), ("ivanhoe", "Ivanhoé Cambridge"), ("first capital", "First Capital")]
+RETAIL_PLACE = [("200 front", "Simcoe Place"), ("160 front", "CF Toronto Eaton Centre area"), ("315 front", "Metro Centre"), ("100 city centre", "Square One"), ("111 richmond", "Richmond-Adelaide Centre"), ("120 adelaide", "Richmond-Adelaide Centre"),
+    ("100 adelaide", "Richmond-Adelaide Centre"), ("700 lawrence", "Lawrence Allen Centre"), ("2901 bayview", "Bayview Village"), ("200 apple mill", "Vaughan Mills area"), ("555 rexdale", "Rexdale"), ("900 dufferin", "Dufferin Mall"),
+    ("1019 sheppard", "Sheppard Ave E"), ("2345 yonge", "Yonge & Eglinton"), ("7205 goreway", "Malton"), ("1250 s service", "Mississauga"), ("75 gunns", "Stockyards"), ("158 north queen", "Etobicoke"), ("6740 professional", "Mississauga")]
+def retail_label(lic, location):
+    """'Home Depot · Mississauga' from a raw ISED licensee + location string."""
+    low = lic.lower(); brand = next((b for k, b in RETAIL_BRANDS if k in low), None)
+    if not brand:
+        brand = re.sub(r"\b(inc\.?|ltd\.?|limited|corporation|corp\.?|canada|of canada|the|group|l\.?p\.?|ulc|holdings|management|properties|o/a|attn:.*|re:)\b", "", lic, flags=re.I)
+        brand = re.sub(r"[\s.,-]+", " ", brand).strip().title()[:26] or lic[:26]
+    loc = location.lower(); place = next((pl for k, pl in RETAIL_PLACE if k in loc), None)
+    if not place:
+        city = re.search(r"(toronto|mississauga|etobicoke|north york|scarborough|vaughan|markham|rexdale|brampton|oakville|richmond hill|thornhill|east york|york)\b", loc)
+        place = city.group(1).title() if city else ""
+    if place and place.lower() in brand.lower(): place = ""
+    return brand + (" · " + place if place else "")
+
+def retail_channels():
+    """{mhz: (name, service, is_digital)} - retail / mall licences within 20 km, from licences_gta.csv; cached by the file's mtime."""
+    import csv
+    f = os.path.join(HERE, "licences_gta.csv")
+    try: key = os.path.getmtime(f)
+    except OSError: return {}
+    if key == _RETAIL_LIC["key"]: return _RETAIL_LIC["val"]
+    val = {}
+    try:
+        for row in csv.DictReader(open(f, encoding="utf-8", errors="ignore")):
+            lic = (row.get("licensee") or "").strip()
+            if not RETAIL_RE.search(lic): continue
+            try: m = round(float(row.get("mhz") or 0), 4); km = float(row.get("km") or 99)
+            except ValueError: continue
+            if km > 20 or not (138 <= m <= 174 or 400 <= m <= 470): continue
+            em = (row.get("emission") or "").upper()
+            if "F1D" in em or "F2D" in em or "A2D" in em: continue                 # paging / data, nothing to hear
+            dig = "FXE" in em or "F7E" in em or "F1E" in em or str(row.get("digital", "")).strip().lower() in ("1", "true", "yes", "y")
+            name = retail_label(lic, row.get("location") or "") + (" (DMR)" if dig else "")
+            if m in val and not dig and val[m][2]: val[m] = (name, "Retail · " + lic[:40], False); continue
+            if m in val: continue
+            val[m] = (name, "Retail · " + lic[:40], dig)
+    except OSError: pass
+    _RETAIL_LIC.update(key=key, val=val); return val
 
 _RADIO_FILES = {"key": None, "val": {}}
 def radio_file_channels():

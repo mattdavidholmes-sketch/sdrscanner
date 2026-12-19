@@ -55,6 +55,8 @@ a{color:var(--blue)}
 .smeter i.on.hi{background:var(--red);box-shadow:0 0 6px rgba(255,77,77,.5)}
 .lcd .scale{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.1em;opacity:.6;padding-left:26px}
 .lcd .stat{font-size:12px;letter-spacing:.06em;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:16px}
+.lcd .last{font-size:12px;letter-spacing:.04em;color:var(--seg2);opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lcd .spark{width:100%;height:22px;display:block;opacity:.75}
 .lcd .tags{display:flex;gap:8px;flex-wrap:wrap;font-size:11px;letter-spacing:.12em}
 .lcd .tags span{padding:1px 6px;border:1px solid rgba(255,176,0,.45);border-radius:2px;opacity:.9}
 .lcd .tags span.off{opacity:.3}
@@ -197,6 +199,8 @@ details.dg .freqs{padding:0 0 6px 46px;background:#1a1d22}details.dg .freqs .row
     <div class="meter"><span class="lab">S</span><div class="smeter" id="smeter"></div></div>
     <div class="scale"><span>1</span><span>3</span><span>5</span><span>7</span><span>9</span><span>+20</span><span>+40</span></div>
     <div class="stat" id="l-stat">idle</div>
+    <div class="last" id="l-last"></div>
+    <svg class="spark" id="spark" viewBox="0 0 400 22" preserveAspectRatio="none"></svg>
   </div>
 
   <div class="ctl">
@@ -211,10 +215,14 @@ details.dg .freqs{padding:0 0 6px 46px;background:#1a1d22}details.dg .freqs .row
     <button class="key" data-act="tune">TUNE<small>VFO</small></button>
     <div class="knob sql"><label>SQL</label><button class="key on" id="sqauto" data-act="sqauto">Auto</button><input type="range" id="sq" min="0" max="60" value="15"><span class="v" id="sqv">auto</span></div>
     <div class="knob"><label>VOL</label><input type="range" id="vol" min="0" max="100" value="80"><span class="v" id="volv">80</span></div>
-    <button class="key" data-act="monitor">MONITOR<small>scan all</small></button>
+    <button class="key" data-act="monitor" id="monkey">MONITOR<small id="monlab">my channels</small></button>
+    <button class="key" data-act="sweep" id="sweepkey">SWEEP<small id="sweeplab">this band</small></button>
     <button class="key" data-act="out" id="outkey">OUT<small id="outlab">Mac</small></button>
-    <button class="key" data-act="dig">DIG<small>SDRTrunk</small></button>
     <button class="key red" data-act="stop">STOP</button>
+    <button class="key" data-act="dig">DIG<small>SDRTrunk</small></button>
+    <button class="key" data-act="chirp">CHIRP<small>export</small></button>
+    <button class="key" data-act="chirpcar">CAR SET<small>CHIRP car</small></button>
+    <button class="key" data-act="top">TOP 20<small>busiest today</small></button>
   </div>
 </section>
 
@@ -250,11 +258,11 @@ async function J(u,ms=9000){const c=new AbortController();const t=setTimeout(()=
 /* ---------- state ---------- */
 const onMac=/^(localhost|127\.|192\.168\.|10\.|100\.)/.test(location.hostname);
 const D={st:null,meter:null,dig:null,scan:null,nets:null,recs:null,air:null,tgs:null,mapd:null};
-let band=localStorage.getItem('ham.band')||'All', mode=localStorage.getItem('ham.mode')||'fm', cap=60, sortK='heard', q='';
+let band=localStorage.getItem('ham.band')||'Recent', mode=localStorage.getItem('ham.mode')||'fm', cap=60, sortK='heard', q='';
 let out=localStorage.getItem('ham.out')||(onMac?'mac':'device');
 let sqAuto=localStorage.getItem('ham.sqauto')!=='0';
 $('#sq').value=localStorage.getItem('ham.sq')||15;
-const BANDS=[['All','everything'],['Airport','118-137 AM'],['Ham repeater','2 m / 70 cm'],['Ham','simplex'],['FRS/GMRS','462/467'],['Railway','Union · CN · CP · GO'],['Marine','156-162'],['City services','TTC · city'],['Retail','malls · stores'],['Business','itinerant'],['MURS','151/154'],['Digital','P25 · DMR · NXDN'],['Other','']];
+const BANDS=[['Recent','heard in 24 h'],['All','everything'],['Airport','118-137 AM'],['Ham repeater','2 m / 70 cm'],['Ham','simplex'],['FRS/GMRS','462/467'],['Railway','Union · CN · CP · GO'],['Marine','156-162'],['City services','TTC · city'],['Retail','malls · stores'],['Business','itinerant'],['MURS','151/154'],['Digital','P25 · DMR · NXDN'],['Other','']];
 
 /* ---------- audio (browser output) ---------- */
 let actx=null,gain=null,nextT=0,abortS=null,seq=0;
@@ -312,37 +320,45 @@ function paintNow(){
   $$('.play[data-mhz]').forEach(b=>{const on=!!analog&&Math.abs(+b.dataset.mhz-analog)<0.0026;b.classList.toggle('on',on);b.textContent=on?'■':'▶';b.title=on?'Stop':'Listen';});
   $$('.play[data-target]').forEach(b=>{const on=!!sd.alive&&sd.target===b.dataset.target;b.classList.toggle('on',on);b.textContent=on?'■':'▶';});
 }
+function lastHeard(){const n=Date.now()/1000;const h=((D.st||{}).hits||[]).filter(x=>x.voice_ts&&x.cat!=='Digital'&&x.ver!=='DIGITAL'&&x.ver!=='DATA'&&!/control channel|data only/i.test(x.name||'')).sort((a,b)=>b.voice_ts-a.voice_ts).slice(0,3);$('#l-last').textContent=h.length?'LAST HEARD  '+h.map(x=>x.name+' '+fmt(x.mhz)+' '+ago(n-x.voice_ts)).join('  ·  '):'';}
+function spark(){const hits=((D.st||{}).hits||[]).filter(h=>h.cat!=='Digital'&&h.ver!=='DIGITAL');const v=new Array(24).fill(0);hits.forEach(h=>{for(const k in (h.hours||{})){const i=+k;if(i>=0&&i<24)v[i]+=+h.hours[k]||0;}});const now=new Date().getHours();const s=[];for(let i=1;i<=24;i++){const hr=(now-24+i+24)%24;s.push({v:v[hr]});}const svg=$('#spark');if(!s.some(p=>p.v)){svg.innerHTML='';return;}const W=400,H=22,mx=Math.max(1,...s.map(p=>p.v));const pts=s.map((p,i)=>[i/(s.length-1)*W,H-1-(p.v/mx)*(H-3)]);svg.innerHTML=`<path d="M${pts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' L')} L${W},${H} L0,${H} Z" fill="rgba(255,176,0,.18)"/><path d="M${pts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' L')}" fill="none" stroke="#ffb000" stroke-width="1.2"/>`;}
 function tick(){const d=new Date();$('#l-clk').textContent=d.toLocaleTimeString('en-CA',{hour12:false})+' · '+d.toISOString().slice(11,16)+'Z';}
 setInterval(tick,1000);tick();
 
 /* ---------- bands + memory ---------- */
-function bands(){const all=(D.st||{}).hits||[];$('#bands').innerHTML=BANDS.map(([b,sub])=>{const n=b==='All'?all.length:all.filter(h=>h.cat===b).length;if(!n&&b!=='All')return '';return `<button class="key ${band===b?'on':''}" data-band="${esc(b)}">${esc(b)}<b>${sub?esc(sub)+' · ':''}${n}</b></button>`;}).join('');}
+function isRecent(h){const n=Date.now()/1000;return h.voice_ts&&n-h.voice_ts<86400&&h.cat!=='Digital'&&h.ver!=='DIGITAL'&&h.ver!=='DATA'&&!/control channel|data only/i.test(h.name||'');}
+function bands(){const all=(D.st||{}).hits||[];$('#bands').innerHTML=BANDS.map(([b,sub])=>{const n=b==='All'?all.length:b==='Recent'?all.filter(isRecent).length:all.filter(h=>h.cat===b).length;if(!n&&b!=='All'&&b!=='Recent')return '';return `<button class="key ${band===b?'on':''}" data-band="${esc(b)}">${esc(b)}<b>${sub?esc(sub)+' · ':''}${n}</b></button>`;}).join('');}
 function modeOf(h){const m=String(h.mode||'').toLowerCase();if(m.includes('am'))return 'am';if(m.includes('wfm')||m==='wnfm')return 'wfm';if(/p25|dmr|nxdn/.test(m))return 'digital';return 'fm';}
 function mem(){
-  const n=Date.now()/1000;let rows=((D.st||{}).hits||[]).filter(h=>band==='All'?h.cat!=='Digital':h.cat===band);
+  const n=Date.now()/1000;let rows=((D.st||{}).hits||[]).filter(h=>band==='All'?h.cat!=='Digital':band==='Recent'?isRecent(h):h.cat===band);
   if(q)rows=rows.filter(h=>(fmt(h.mhz)+' '+h.name+' '+(h.service||'')+' '+(h.cat||'')).toLowerCase().includes(q));
-  rows.sort(sortK==='mhz'?(a,b)=>a.mhz-b.mhz:(a,b)=>(b.heard_sort||0)-(a.heard_sort||0));
+  rows.sort(sortK==='mhz'?(a,b)=>a.mhz-b.mhz:band==='Recent'?(a,b)=>(b.voice_ts||0)-(a.voice_ts||0):(a,b)=>(b.heard_sort||0)-(a.heard_sort||0));
   const shown=rows.slice(0,cap);
   $('#mem').innerHTML=shown.map((h,i)=>{const v=h.voice_ts||0,hot=v&&n-v<300;const sig=Math.max(0,Math.min(5,Math.round((h.snr||0)/8)));const dig=h.ver==='DIGITAL';
-    return `<tr class="r" data-mhz="${h.mhz}" data-mode="${dig?'digital':modeOf(h)}" data-name="${esc(h.name)}" data-target="${esc(h.target||'')}"><td class="pl"><button class="play" data-mhz="${h.mhz}" title="Listen">▶</button></td><td class="n">${String(i+1).padStart(3,'0')}</td><td class="f">${fmt(h.mhz)}</td><td class="nm"><b>${esc(h.name)}</b><span>${esc(h.service||h.cat||'')}${h.tone?' · '+esc(String(h.tone).replace(/\s*\(\d+s\)/,'')):''}</span></td><td class="md">${dig?'<span class="tag d">'+esc(h.mode)+'</span>':esc((h.mode||'NFM').toUpperCase())}</td><td class="sig"><div class="bar">${Array.from({length:5},(_,k)=>`<i class="${k<sig?'on':''}"></i>`).join('')}</div></td><td class="hd ${hot?'hot':''}">${v?'<b>'+ago(n-v)+' ago</b>':(h.heard_ts?ago(n-h.heard_ts)+' ago':'—')}${h.ver==='VOICE'||h.ver==='KNOWN'?' <span class="tag v">VOICE</span>':''}</td></tr>`;}).join('')||'<tr><td colspan="6" class="empty">No channels match.</td></tr>';
+    const nmv=/^[A-Z0-9 &'().,·-]+$/.test(h.name||'')&&(h.name||'').length>12?h.name.toLowerCase().replace(/(^|[\s·(])(\w)/g,(m,a,b)=>a+b.toUpperCase()):h.name;
+    return `<tr class="r" data-mhz="${h.mhz}" data-mode="${dig?'digital':modeOf(h)}" data-name="${esc(h.name)}" data-target="${esc(h.target||'')}"><td class="pl"><button class="play" data-mhz="${h.mhz}" title="Listen">▶</button></td><td class="n">${String(i+1).padStart(3,'0')}</td><td class="f">${fmt(h.mhz)}</td><td class="nm"><b>${esc(nmv)}</b><span>${esc(h.service||h.cat||'')}${h.tone?' · '+esc(String(h.tone).replace(/\s*\(\d+s\)/,'')):''}</span></td><td class="md">${dig?'<span class="tag d">'+esc(h.mode)+'</span>':esc((h.mode||'NFM').toUpperCase())}</td><td class="sig"><div class="bar">${Array.from({length:5},(_,k)=>`<i class="${k<sig?'on':''}"></i>`).join('')}</div></td><td class="hd ${hot?'hot':''}">${v?'<b>'+ago(n-v)+' ago</b>':(h.heard_ts?ago(n-h.heard_ts)+' ago':'—')}${h.ver==='VOICE'||h.ver==='KNOWN'?' <span class="tag v">VOICE</span>':''}</td></tr>`;}).join('')||'<tr><td colspan="6" class="empty">No channels match.</td></tr>';
   $('#more').style.display=rows.length>cap?'':'none';$('#more').textContent='Show more ('+(rows.length-cap)+' more)';
   paintNow();
 }
 $('#more').onclick=()=>{cap+=60;mem();};
 $('#q').oninput=e=>{q=e.target.value.trim().toLowerCase();cap=60;mem();};
 $$('th[data-k]').forEach(th=>th.onclick=()=>{sortK=th.dataset.k;mem();});
-document.addEventListener('click',e=>{const b=e.target.closest('[data-band]');if(!b)return;band=b.dataset.band;localStorage.setItem('ham.band',band);cap=60;bands();mem();});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-band]');if(!b)return;band=b.dataset.band;localStorage.setItem('ham.band',band);cap=60;bands();mem();paintCtl();});
 document.addEventListener('click',e=>{const tr=e.target.closest('tr.r');if(!tr)return;const pb=e.target.closest('button.play');if(pb&&pb.classList.contains('on')){P.stop();return;}if(tr.dataset.mode==='digital'){if(tr.dataset.target)P.digital(tr.dataset.target,tr.dataset.name);else{setSide('dig');toast('Digital channel: pick its system in the Digital panel');}return;}P.play(tr.dataset.mhz,tr.dataset.mode,tr.dataset.name);});
 
 /* ---------- controls ---------- */
-function paintCtl(){$$('[data-act=mode]').forEach(b=>b.classList.toggle('on',b.dataset.m===mode));$('#sqauto').classList.toggle('on',sqAuto);$('#sqv').textContent=sqAuto?'auto':$('#sq').value;$('#outlab').textContent=out==='mac'&&onMac?'Mac':'this device';$('#volv').textContent=$('#vol').value;}
+function paintCtl(){const c=(band==='Recent'||band==='All')?'all my channels':band;$('#monlab').textContent=c;$('#sweeplab').textContent=band==='Recent'||band==='All'?'all my bands':band;$$('[data-act=mode]').forEach(b=>b.classList.toggle('on',b.dataset.m===mode));$('#sqauto').classList.toggle('on',sqAuto);$('#sqv').textContent=sqAuto?'auto':$('#sq').value;$('#outlab').textContent=out==='mac'&&onMac?'Mac':'this device';$('#volv').textContent=$('#vol').value;}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;
   if(a==='mode'){mode=b.dataset.m;localStorage.setItem('ham.mode',mode);paintCtl();paintNow();if(P.cur)P.play(P.cur.mhz,mode,P.cur.name);}
   else if(a==='tune'){const v=parseFloat($('#vfo').value);if(!(v>0)){toast('Enter a frequency in MHz');return;}const h=((D.st||{}).hits||[]).find(x=>Math.abs(x.mhz-v)<0.0026);P.play(v,h?modeOf(h):mode,h?h.name:fmt(v));}
   else if(a==='step'){const cur=parseFloat($('#vfo').value)||(P.cur&&P.cur.mhz)||146.52;const st=parseFloat($('#step').value);const v=Math.round((cur+st*(+b.dataset.d))/st)*st;$('#vfo').value=v.toFixed(4);if(P.cur)P.play(v,mode,fmt(v));}
   else if(a==='sqauto'){sqAuto=!sqAuto;localStorage.setItem('ham.sqauto',sqAuto?'1':'0');paintCtl();paintNow();if(P.cur)P.play(P.cur.mhz,P.cur.mode,P.cur.name);}
   else if(a==='stop'){P.stop();}
-  else if(a==='monitor'){P.play(0.1,'monitor','Monitor · all banks','&cat=All');}
+  else if(a==='monitor'){const c=(band==='Recent'||band==='All')?'All':band;P.play(0.1,'monitor','Monitor · '+(c==='All'?'all my channels':c),'&cat='+encodeURIComponent(c));}
+  else if(a==='top'){P.play(0.1,'monitor','Top 20 · busiest today','&cat=Top');}
+  else if(a==='sweep'){const c=(band==='Recent')?'All':band;const r=await J('/api/scan?cat='+encodeURIComponent(c));if(!r||r.error){toast((r&&r.error)||'Could not start the sweep');return;}toast(r.deferred?'Sweep of '+c+' starts 20 s after you stop listening':'Sweeping '+(c==='All'?'all my bands':c)+' - '+(r.bands||[]).join(' + '));setTimeout(poll.slow,3000);}
+  else if(a==='chirp'){location.href='/api/chirp';}
+  else if(a==='chirpcar'){location.href='/api/chirp?set=car';}
   else if(a==='out'){out=out==='mac'?'device':'mac';if(!onMac)out='device';localStorage.setItem('ham.out',out);paintCtl();paintNow();toast(out==='mac'?'Sound from the Mac':'Sound in this browser');}
   else if(a==='dig'){setSide('dig');}
   else if(a==='sdrt'){e.preventDefault();if(b.classList.contains('on'))P.stop();else P.digital(b.dataset.target,b.dataset.name);}
@@ -373,7 +389,6 @@ function dig(){
   const kinds={p25:'P25 sites',nxdn:'NXDN',dmr:'DMR'};
   let h=`<div class="scanbar">${['p25','nxdn','dmr'].map(k=>`<button class="key ${sc.on&&sc.kind===k?'on':''}" data-act="dscan" data-kind="${k}">${sc.on&&sc.kind===k?'■ ':'Scan '}${kinds[k]}</button>`).join('')}${sc.on?`<button class="key" data-act="dnext">Skip</button><span class="st">${sc.window}/${sc.windows} · ${esc(sc.name||'')} · ${sc.left} s</span>`:'<span class="st">One dongle: one system at a time</span>'}</div>`;
   const sites=(d.sites||[]).filter(x=>!/Metrolinx/.test(x.site)).sort((a,b)=>(/All 4/.test(b.site)?1:0)-(/All 4/.test(a.site)?1:0));
-  h+='<div class="sec">Toronto Fire + Paramedics · P25</div>'+sites.map(x=>{const t='p25:'+x.site,direct=x.cc.length===1;return grp(t,x.site,direct?'direct voice channel':(/All 4/.test(x.site)?'every site in one stream · '+x.cc.length+' control channels':'P25 trunked · '+x.cc.length+' control channels'),x.cc.map(f=>frow(f,direct?t:'probe:'+(+f).toFixed(4),x.site,heardCC.has((+f).toFixed(4))?'control channel · heard':'control channel')).join(''),cur===t);}).join('');
   const mx=(d.sites||[]).filter(x=>/Metrolinx/.test(x.site));
   if(mx.length)h+='<div class="sec">GO Transit / Metrolinx · P25</div>'+mx.map(x=>{const t='p25:'+x.site;return grp(t,'Metrolinx Central','Willowbrook Yard · Union Station · GO dispatch',x.cc.map(f=>frow(f,'probe:'+(+f).toFixed(4),'Metrolinx','control channel')).join(''),cur===t);}).join('');
   const nx=(d.nxdn||[]).filter(t=>!t.go||/all Toronto/.test(t.name));
@@ -382,6 +397,7 @@ function dig(){
   if(dt.length)h+='<div class="sec">Trunked DMR</div>'+dt.map(t=>{const tg='dmrt:'+(+t.cc).toFixed(4),[nm,sub]=t.name.split(' - ');return grp(tg,nm,(sub||'DMR trunked')+' · '+t.mhz.length+' channels',[t.cc].concat(t.mhz.filter(f=>f!==t.cc)).map((f,i)=>frow(f,'dmr:'+(+f).toFixed(4),nm,i===0?'control channel':'voice channel')).join(''),cur===tg);}).join('');
   const gs=d.dmr_groups||[];
   if(gs.length)h+='<div class="sec">DMR channel groups</div>'+gs.map(g=>{const tg='dmrg:'+g.mhz.map(f=>f.toFixed(4)).join(',');return grp(tg,g.name,g.mhz.length+' channels · '+g.mhz[0].toFixed(3)+(g.mhz.length>1?' - '+g.mhz[g.mhz.length-1].toFixed(3):''),g.mhz.map((f,i)=>frow(f,'dmr:'+f.toFixed(4),(g.names||[])[i]||g.name,(g.names||[])[i]||'')).join(''),cur===tg||cur.startsWith('dmrg:'+g.mhz[0].toFixed(4)));}).join('');
+  h+='<div class="sec">Toronto Fire + Paramedics · P25 <small style="opacity:.55;letter-spacing:0">(kept last - not shown on the overview)</small></div>'+sites.map(x=>{const t='p25:'+x.site,direct=x.cc.length===1;return grp(t,x.site,direct?'direct voice channel':(/All 4/.test(x.site)?'every site in one stream · '+x.cc.length+' control channels':'P25 trunked · '+x.cc.length+' control channels'),x.cc.map(f=>frow(f,direct?t:'probe:'+(+f).toFixed(4),x.site,heardCC.has((+f).toFixed(4))?'control channel · heard':'control channel')).join(''),cur===t);}).join('');
   if(L._h!==h){const open=new Set([...L.querySelectorAll('details[open] summary b')].map(b=>b.textContent));L.innerHTML=h;L._h=h;L.querySelectorAll('details').forEach(x=>{const b=x.querySelector('summary b');if(b&&open.has(b.textContent))x.open=true;});}
   paintNow();
 }
@@ -410,7 +426,7 @@ async function feedStat(){const s=await J('/api/radiofeed');const l=$('#feedlab'
 /* ---------- polling ---------- */
 const poll={
   async fast(){const m=await J('/meter',4000);if(m)D.meter=m;paintNow();},
-  async slow(){const s=await J('/api/state',15000);if(s){D.st=s;bands();mem();log();sys();}},
+  async slow(){const s=await J('/api/state',15000);if(s){D.st=s;bands();mem();log();sys();lastHeard();spark();}},
   async dig(){const [d,sc]=await Promise.all([J('/api/digital'),J('/api/sdrt/dmrscan')]);if(d)D.dig=d;if(sc)D.scan=sc;dig();},
   async rare(){const [n,r,a]=await Promise.all([J('/api/nets'),J('/api/recordings'),J('/api/aircraft')]);if(n){D.nets=n;nets();}if(r){D.recs=r;log();}if(a){D.air=a;if($('#s-air').classList.contains('on'))drawMap();}}
 };
