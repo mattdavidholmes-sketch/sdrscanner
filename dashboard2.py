@@ -517,15 +517,80 @@ def bank_merge(live):
     # heard in the last 2 h, anything heard today at least twice - capped at LIST_CAP, newest first. The full bank stays on disk.
     def keep(r):
         if r["live"] or r["ver"] in ("VOICE", "KNOWN", "DIGITAL"): return True
+        if (r.get("voice_ts") or 0) > 0: return True                           # (19 Dec 2026) voice was heard there once: it stays listed, however long ago
         a = r["age_min"]
         if a is None: return False
         return a <= 120 or (a <= 1440 and (r.get("times") or 0) >= 2)
     kept = [r for r in out if keep(r)]
-    # (v210) the named airband channels are always in the list, heard lately or not (about 40 rows): the cap used to cut the ones
-    # that had never been heard, which is exactly what a channel just added by name is
-    out = kept[:LIST_CAP] + [r for r in kept[LIST_CAP:] if r.get("cat") == "Airport" and r["ver"] in ("KNOWN", "VOICE")]
+    # (19 Dec 2026) Digital and analog get a cap each. With one shared cap of 300, the ~250 P25/DMR rows (hidden by default, newest first)
+    # pushed the banked analog channels - Union porters, rail, FRS, retail - off the list, so it only showed what was heard lately.
+    dig = [r for r in kept if r["ver"] == "DIGITAL"]; ana = [r for r in kept if r["ver"] != "DIGITAL"]
+    out = ana[:LIST_CAP_ANALOG] + dig[:LIST_CAP]
+    # (v210) the named airband channels are always in the list, heard lately or not
+    out += [r for r in ana[LIST_CAP_ANALOG:] if r.get("cat") == "Airport" and r["ver"] in ("KNOWN", "VOICE")]
+    # (19 Dec 2026) every licence-free walkie-talkie channel is always listed, heard or not: FRS/GMRS 1-22 (Cobra, DeWalt, Motorola Talkabout,
+    # Midland and every other blister-pack radio), MURS and the business "dot" channels retail and site crews use
+    have = {f"{r['mhz']:.4f}" for r in out}
+    for m, mode, nm in getattr(v1, "WALKIES", []):
+        k = f"{m:.4f}"
+        if k in have: continue
+        e = data.get(k) or {}
+        out.append({"rank": 9500, "mhz": m, "name": walkie_name(m, nm), "service": walkie_service(m), "mode": "NFM", "snr": e.get("best_snr", 0), "busy": 0, "uv32": True,
+                    "tone": e.get("tone", ""), "score": 0, "hours": {}, "last": "", "first": "", "recent": 0, "cont": False, "cat": walkie_cat(m), "ver": e.get("ver", "") if e.get("ver") != "DATA" else "",
+                    "wide": False, "heard_ts": e.get("last_heard", 0), "voice_ts": e.get("voice_ts", 0), "age_min": None, "times": e.get("times", 0), "live": False, "banked": bool(e),
+                    "vrank": 0, "heard_sort": (e.get("voice_ts") or e.get("last_heard") or 0) - 2e9, "walkie": True})
+    # (19 Dec 2026) every channel in Matt's radio files (the UV-32 CHIRP files) is listed too, heard by the sweep or not
+    have = [r["mhz"] for r in out]
+    for m, (nm, mode) in radio_file_channels().items():
+        if any(abs(m - h) < 0.0013 for h in have): continue
+        e = data.get(f"{m:.4f}") or {}
+        cat = category({"service": "", "mhz": m}) if 'category' in globals() else ""
+        if 108 <= m < 137: cat = "Airport"
+        elif 156 <= m <= 162.1: cat = "Marine" if m < 157.5 else cat
+        out.append({"rank": 9600, "mhz": m, "name": nm or f"{m:.4f}", "service": "In your UV-32 radio file", "mode": mode, "snr": e.get("best_snr", 0), "busy": 0, "uv32": True,
+                    "tone": e.get("tone", ""), "score": 0, "hours": {}, "last": "", "first": "", "recent": 0, "cont": False, "cat": cat or "Other", "ver": e.get("ver", "") if e.get("ver") != "DATA" else "",
+                    "wide": False, "heard_ts": e.get("last_heard", 0), "voice_ts": e.get("voice_ts", 0), "age_min": None, "times": e.get("times", 0), "live": False, "banked": bool(e),
+                    "vrank": 0, "heard_sort": (e.get("voice_ts") or e.get("last_heard") or 0) - 2e9, "radio_file": True})
+        have.append(m)
+    for r in out:
+        if r.get("cat") in ("FRS/GMRS", "MURS") or any(abs(r["mhz"] - m) < 0.0013 for m, _, _ in getattr(v1, "WALKIES", [])):
+            nm = next((n for m, _, n in getattr(v1, "WALKIES", []) if abs(r["mhz"] - m) < 0.0013), None)
+            if nm and placeholder_name(r.get("name")): r["name"] = walkie_name(r["mhz"], nm)
+            if nm: r["cat"] = walkie_cat(r["mhz"]); r["service"] = r.get("service") or walkie_service(r["mhz"])
     return out
 LIST_CAP = 300
+LIST_CAP_ANALOG = 500
+
+_RADIO_FILES = {"key": None, "val": {}}
+def radio_file_channels():
+    """(19 Dec 2026) {mhz: (name, mode)} from the CHIRP files in the app folder (chirp_bank, radio_hub_chirp, gta_nets_chirp, chirp_car); cached by mtime."""
+    import csv
+    files = [os.path.join(HERE, f) for f in ("chirp_bank.csv", "radio_hub_chirp.csv", "gta_nets_chirp.csv", "chirp_car.csv")]
+    key = tuple((f, os.path.getmtime(f)) for f in files if os.path.exists(f))
+    if key == _RADIO_FILES["key"]: return _RADIO_FILES["val"]
+    val = {}
+    for f, _ in key:
+        try:
+            for row in csv.DictReader(open(f, encoding="utf-8", errors="ignore")):
+                try: m = round(float(row.get("Frequency") or 0), 4)
+                except ValueError: continue
+                if m <= 0 or 88.0 <= m < 108.0 or m in val: continue
+                md = (row.get("Mode") or "").upper()
+                val[m] = ((row.get("Name") or "").strip(), "AM" if md == "AM" or 108 <= m < 137 else ("WFM" if md == "WFM" else "NFM"))
+        except OSError: pass
+    _RADIO_FILES.update(key=key, val=val); return val
+
+def walkie_cat(m):
+    return "FRS/GMRS" if 462.5 <= m <= 467.75 and not (464.4 < m < 464.6) and not (467.75 < m < 468.0) else ("MURS" if 151.8 <= m <= 154.61 and m in (151.82, 151.88, 151.94, 154.57, 154.6) else "Business")
+def walkie_service(m):
+    c = walkie_cat(m)
+    return "FRS/GMRS walkies" if c == "FRS/GMRS" else ("MURS" if c == "MURS" else "Business itinerant")
+def walkie_name(m, nm):
+    """FRS 1-22 carry the brands people actually own; the business channels keep their dot names."""
+    if nm.startswith(("FRS ", "GMRS ")):
+        n = nm.split()[1]
+        return f"{nm} · Cobra / DeWalt / Motorola Talkabout / Midland ch {n}"
+    return nm
 
 _prev_cache = {"key": None, "hits": []}
 _CITY = None
@@ -1130,7 +1195,9 @@ def dmr_windows():
             label = short[0] + (f" + {len(short)-1} more" if len(short) > 1 else "")
         out.append({"name": label, "mhz": w, "names": [allc[m] for m in w], "target": "dmrg:" + ",".join(f"{m:.4f}" for m in w)})
     for name, cc, chans in SP.DMR_TRUNKED:                                   # the trunked systems are windows too (City services, Billy Bishop ops)
-        out.append({"name": name.split(" - ")[0], "mhz": sorted(chans), "names": [name], "target": f"dmrt:{cc:.4f}", "trunked": True})
+        if getattr(SP, "dmr_is_child", lambda c: False)(cc): continue          # (19 Dec 2026) a linked site rides along with its parent row
+        kids = [f for k in getattr(SP, "dmr_linked", lambda c: [])(cc) for t in SP.DMR_TRUNKED if abs(t[1] - k) < 0.0001 for f in t[2]]
+        out.append({"name": name.split(" - ")[0], "mhz": sorted(set(chans) | set(kids)), "names": [name], "target": f"dmrt:{cc:.4f}", "trunked": True})
     for w in out:
         if w["name"].startswith("ROADS"): w["mult"] = 2                       # (v152) SNOWTO: plows and salt trucks get double dwell
     def _rank(w): return 0 if w["name"].startswith("ROADS") else (2 if re.search(r"Billy Bishop|Port Authority|PortsToronto", w["name"]) else 1)
@@ -2887,7 +2954,8 @@ class H2(v1.H):
             except Exception: extras = []
             for st in sites:
                 if st["site"].startswith("Metrolinx"): st["voice"] = [{"mhz": f, "name": n} for f, n in extras]
-            dmr_trunked = [{"name": n, "cc": cc, "mhz": fr} for n, cc, fr in SP.DMR_TRUNKED]
+            dmr_trunked = [{"name": n, "cc": cc, "mhz": sorted(set(fr) | {f for k in getattr(SP, "dmr_linked", lambda c: [])(cc) for t in SP.DMR_TRUNKED if abs(t[1] - k) < 0.0001 for f in t[2]})}
+                           for n, cc, fr in SP.DMR_TRUNKED if not getattr(SP, "dmr_is_child", lambda c: False)(cc)]
             nx = sorted(SP.NXDN_KNOWN.items()); nightly = "sdr-trunk-nightly" in (sdrt_binary() or "")
             nxdn = [dict(g, ready=nightly) for g in SP.nxdn_groups()]               # (3 Dec 2026) GO groups (Mimico first) + licensed NXDN windows
             pl = {"path": SP.OUT, "exists": os.path.exists(SP.OUT), "fire": len(SP.FIRE), "ems": len(SP.EMS), "dmr": len(SP.DMR_KNOWN) + len(SP.dmr_from_data()),

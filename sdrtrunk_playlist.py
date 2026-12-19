@@ -180,10 +180,17 @@ DMR_KNOWN = [
 # DMR Tier III / Capacity Max trunked systems: SDRTrunk follows the control channel and the traffic channels it can reach in the
 # dongle's 2.4 MHz window. (RadioReference sid 4104 "Toronto City Services", sid 9038 "Billy Bishop Toronto City Airport".)
 DMR_TRUNKED = [
-    ("ROADS Toronto (SNOWTO: snow plows, salt trucks, Roads, Solid Waste) - DMR Cap Max, CN Tower", 939.1375,
+    ("ROADS Toronto (SNOWTO: snow plows, salt trucks, road ops, Solid Waste) - DMR Cap Max, CN Tower + Scarborough", 939.1375,
      [939.1375, 937.0125, 938.5125, 938.5375, 938.5625, 938.5875, 939.1625]),
+    # (19 Dec 2026) RadioReference sid 4104 lists a second site, Scarborough (control 937.050). Both sites sit inside 937.0-939.2 MHz, one
+    # dongle window, so the ROADS row decodes them together - one SDRTrunk channel for every plow, salter and road crew in the city.
+    ("ROADS Toronto - Scarborough site (SNOWTO east: Ellesmere Yard, Winter Maintenance Scarborough) - DMR Cap Max", 937.0500,
+     [937.0500, 937.0750, 939.1875, 939.2125]),
     ("Billy Bishop airport ops (DMR Tier III) - Toronto Island", 454.0375, [454.0375, 461.2375]),
 ]
+DMR_LINKED = {939.1375: [937.0500]}      # (19 Dec 2026) starting ROADS (CN Tower) also starts its Scarborough site in the same run
+def dmr_linked(cc): return [c for p, kids in DMR_LINKED.items() for c in kids if abs(p - cc) < 0.0001]
+def dmr_is_child(cc): return any(abs(c - cc) < 0.0001 for kids in DMR_LINKED.values() for c in kids)
 CITY_SERVICES = {200: "Corporate Security 1", 201: "Corporate Security 2", 202: "Corp Sec - Jack Layton Ferry Terminal", 150: "Roads - Signs & Markings",
                  152: "Roads - Toronto/East York Area 1 Hwy Mtc", 153: "Roads 3", 154: "Roads - T/EY Area 1 & 2", 155: "Roads - T/EY Emergency",
                  158: "Roads 8", 159: "Roads - Ellesmere Yard", 160: "Roads - Dump Trucks", 111: "Winter Maintenance Scarborough",
@@ -422,7 +429,8 @@ def build(extra_cc=None, enable=None, prio=None, nxdn_ok=None):
     en_t = (enable or {}).get("dmrt")
     for name, cc, fr in DMR_TRUNKED:
         lst = "CityDMR" if cc > 900 else "BillyBishop"
-        x.append(dmr_trunked_channel(name, cc, fr, enable is not None and en_t is not None and abs(en_t - cc) < 0.0001, lst))
+        on = enable is not None and en_t is not None and (abs(en_t - cc) < 0.0001 or any(abs(c - cc) < 0.0001 for c in dmr_linked(en_t)))
+        x.append(dmr_trunked_channel(name, cc, fr, on, lst))
     en_n = (enable or {}).get("nxdn") or set()
     if nxdn_ok:                                                        # only the nightly SDRTrunk knows decodeConfigNXDN; 0.6.1 would refuse the playlist
         for m, n in sorted(NXDN_KNOWN.items()): x.append(nxdn_channel(m, n, m in en_n))
