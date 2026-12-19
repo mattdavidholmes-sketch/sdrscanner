@@ -557,6 +557,10 @@ def bank_merge(live):
             nm = next((n for m, _, n in getattr(v1, "WALKIES", []) if abs(r["mhz"] - m) < 0.0013), None)
             if nm and placeholder_name(r.get("name")): r["name"] = walkie_name(r["mhz"], nm)
             if nm: r["cat"] = walkie_cat(r["mhz"]); r["service"] = r.get("service") or walkie_service(r["mhz"])
+    for r in out:                                                         # (19 Dec 2026) Union Station and every rail channel under the Railway chip, however it was filed
+        if r.get("cat") not in ("Digital", "Airport") and re.search(r"\b(VIA|Union|TTR|CN ?\d|CP ?\d|GO ?\d|RTC|Metrolinx|Railway|Rail|Yard|Sub|Canpa|Galt|Oakville Sub|Kingston Sub|MacTier|Porters?)\b", r.get("name") or "", re.I) and not re.search(r"Porter Airlines|PORTER$", r.get("name") or "", re.I):
+            r["cat"] = "Railway"
+        if r.get("cat") == "Railway" and r.get("ver") == "DIGITAL": r["cat"] = "Digital"      # the Metrolinx P25 channels live in the Digital tab; Railway is the analog list you can tune
     for r in out:                                                         # (19 Dec 2026) the tone a channel uses, as the "privacy code" number on walkie-talkies
         if r.get("cat") not in ("Ham", "Ham repeater", "Airport"): r["tone"] = tone_with_code(r.get("tone"))
     return out
@@ -2890,8 +2894,8 @@ def is_remote(handler):
     if handler.headers.get("CF-Connecting-IP") or handler.headers.get("X-Forwarded-For"): return True
     ip = handler.client_address[0]
     return not (ip.startswith(("127.", "10.", "192.168.", "100.", "::1", "fd")) or any(ip.startswith(f"172.{n}.") for n in range(16, 32)))
-LOGIN_HTML = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SDR Scanner</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0e13;color:#e8edf3;font:16px system-ui}form{background:#141a23;border:1px solid #243041;border-radius:14px;padding:28px 24px;width:min(92vw,360px)}
+LOGIN_HTML = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SDR Scanner</title><link rel="icon" type="image/png" href="/icon-192.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0c1220;color:#f4efe4;font:16px -apple-system,BlinkMacSystemFont,sans-serif}form{background:#141a23;border:1px solid #243041;border-radius:14px;padding:28px 24px;width:min(92vw,360px)}
 h1{font-size:1.2rem;margin:0 0 6px}p{color:#8a97a8;margin:0 0 16px;font-size:.9rem}input{width:100%;box-sizing:border-box;font:inherit;padding:12px;border-radius:10px;border:1px solid #243041;background:#0b0e13;color:#fff;margin-bottom:12px}
 button{width:100%;font:inherit;padding:12px;border-radius:10px;border:0;background:#3ddc84;color:#06240f;font-weight:700}</style></head>
 <body><form method="post" action="/login"><h1>SDR Scanner</h1><p>Toronto live scanner - enter the access password.</p><input name="key" type="password" placeholder="password" autofocus><button>Listen</button>__MSG__</form></body></html>"""
@@ -2924,6 +2928,10 @@ class H2(v1.H):
         what = dg_what(u)
         if not what: return self._get(u)
         ok, cur = dg_enter(what)
+        if not ok and u.path in ("/playmac", "/stream"):                       # (19 Dec 2026) a listen waits its turn (up to 12 s) instead of being refused
+            for _ in range(24):
+                time.sleep(0.5); ok, cur = dg_enter(what)
+                if ok: break
         if not ok:
             msg = f"One command at a time: the dongle is still busy with {cur}. Try again in a moment."
             if u.path in ("/playmac", "/stream"): return self.send(msg, "text/plain", 409)
@@ -3853,11 +3861,9 @@ $$('th[data-k]').forEach(th=>th.onclick=()=>{if(sortK===th.dataset.k)sortDir=-so
 $('#chips').innerHTML=CATS.map(c=>`<span class="chip ${c===filter?'on':''}" data-c="${c}">${c}</span>`).join('');
 function paintDig(){const n=(S.hits||[]).filter(h=>h.cat==='Digital').length,b=$('#digtog');if(!b)return;b.style.display=n?'':'none';b.textContent=hideDig?n+' digital hidden · show':'hide '+n+' digital';}
 $('#digtog').onclick=()=>{hideDig=!hideDig;try{localStorage.setItem('hidedig',hideDig?'1':'0');}catch(e){}renderRows();};
-$$('.chip').forEach(c=>c.onclick=async()=>{filter=c.dataset.c;$$('.chip').forEach(x=>x.classList.toggle('on',x.dataset.c===filter));try{localStorage.setItem('filter2',filter);}catch(e){}renderRows();
- if(filter==='UV-32 only')return;
- try{const r=await (await fetch('/api/scan?cat='+encodeURIComponent(filter))).json();if(r.error){toast(r.error);return;}
-  if(r.deferred)toast('Showing '+filter+' - the '+(filter==='All'?'full':filter)+' sweep starts 20 s after you stop listening (your stream is not touched)');
-  else toast((filter==='All'?'Scanning all bands':'Scanning only '+r.bands.join(' + '))+' - click All to go back to everything');setTimeout(poll,3000);}catch(e){toast('could not start the scan: '+e.message);}});
+$$('.chip').forEach(c=>c.onclick=()=>{filter=c.dataset.c;$$('.chip').forEach(x=>x.classList.toggle('on',x.dataset.c===filter));try{localStorage.setItem('filter2',filter);}catch(e){}renderRows();});
+// (19 Dec 2026) a chip only filters the list. It used to start a sweep of that category too, which grabbed the dongle just as you went to press play
+// ("One command at a time: the dongle is still busy with starting a sweep"). Sweeps start from the Scan button / Quick scan.
 $('#q').oninput=e=>{query=e.target.value.trim().toLowerCase();renderRows();};
 $('#morebtn').onclick=()=>{ROWCAP+=20;renderRows();};$('#allbtn').onclick=()=>{ROWCAP=100000;renderRows();};
 $('#hidecont').checked=hideCont;$('#hidecont').onchange=e=>{hideCont=e.target.checked;try{localStorage.setItem('hidecont',hideCont?'1':'0');}catch(x){}renderRows();};

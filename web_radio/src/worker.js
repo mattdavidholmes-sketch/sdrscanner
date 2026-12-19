@@ -28,18 +28,25 @@ export default {
       const bearer = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
       if (!same(bearer, env.PUSH_KEY || "")) return json({ error: "no" }, 401);
       const part = url.searchParams.get("part");
-      if (part !== "live" && part !== "slow") return json({ error: "part" }, 400);
+      if (part !== "live" && part !== "slow" && part !== "app") return json({ error: "part" }, 400);
       let text = (req.headers.get("content-encoding") || "").includes("gzip") ? await new Response(req.body.pipeThrough(new DecompressionStream("gzip"))).text() : await req.text();
       if (text.length > 3000000) return json({ error: "too big" }, 413);
       try { JSON.parse(text); } catch (e) { return json({ error: "not json" }, 400); }
       await feed.put(part, text);
       return json({ ok: true });
     }
+    // (19 Dec 2026) the live app runs on the Mac behind a Cloudflare Tunnel; this address just sends people there (one request per visit, nothing metered after that).
+    // radio.mattlock.ca once its DNS record exists; until then the quick-tunnel address the Mac announces.
+    if (rest === "" || rest === "/" || rest === "/app") {
+      let target = "https://radio.mattlock.ca/";
+      try { const a = JSON.parse(await feed.get("app") || "{}"); if (a.app_url && Date.now() / 1000 - (a.at || 0) < 7 * 86400) target = a.app_url.replace(/\/?$/, "/"); } catch (e) {}
+      if (url.searchParams.get("view") !== "1") return Response.redirect(target, 302);
+    }
     if (rest === "") return Response.redirect(url.origin + BASE + "/" + url.search, 302);
     if (rest.startsWith("/join/")) {
       const t = rest.slice(6).replace(/[^A-Za-z0-9_-]/g, "");
       if (!same(t, env.VIEW_KEY || "")) return page("Invitation not valid", `<h1>This invitation is no longer valid</h1><p>Ask Matt for a new link.</p>`, 403);
-      return new Response(null, { status: 302, headers: { location: BASE + "/", "set-cookie": `rv=${t}; Path=${BASE}/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}`, "cache-control": "no-store" } });
+      return new Response(null, { status: 302, headers: { location: BASE + "/?view=1", "set-cookie": `rv=${t}; Path=${BASE}/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}`, "cache-control": "no-store" } });
     }
     if (rest === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n", { headers: { "content-type": "text/plain" } });
     const ok = same(cookieOf(req, "rv"), env.VIEW_KEY || "");

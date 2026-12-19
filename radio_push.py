@@ -144,5 +144,16 @@ def main():
         time.sleep(max(1.0, 10 - (time.time() - t0)))
 
 
+def announce(url):
+    """(19 Dec 2026) Tell the mattlock.ca/radio Worker where the live app is (the quick tunnel's address), so it can send visitors there."""
+    try: cfg = json.load(open(CFG))
+    except (OSError, ValueError): log("announce: no config"); return 1
+    body = json.dumps({"at": int(time.time()), "app_url": url}).encode()
+    r = subprocess.run(["curl", "-sS", "-m", "20", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", "-H", "authorization: Bearer " + cfg["push_key"],
+                        "-H", "content-type: application/json", "--data-binary", "@-", cfg["url"].rstrip("/") + "/api/push?part=app"], input=body, capture_output=True)
+    log("announce " + url + " -> " + (r.stdout.decode().strip() or r.stderr.decode().strip()[:80])); return 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--announce": sys.exit(announce(sys.argv[2]))
     sys.exit(main() or 0)
