@@ -1,29 +1,29 @@
-/* (19 Dec 2026) Toronto Radio Ops look for the classic app - colours, surfaces and type only.
+/* (19 Dec 2026) Operations-centre look for the classic app (24 / agency style): flat graphite, hairlines, amber accent, square corners.
    Same page, same tabs, same channels, same buttons as http://localhost:8765. Served at /ops; the classic page at / is never changed by this file. */
-:root{--bg:#05080d;--bg2:#08101a;--card:#0a1320;--card2:#0e1a2a;--line:#16324a;--ink:#e8f2f9;--mute:#8ea6b8;--dim:#5d7488;
-  --acc:#3dffa2;--acc2:#2fe2ff;--warn:#ffb23d;--red:#ff4d5e;--mono:"SF Mono",ui-monospace,Menlo,monospace}
+:root{--bg:#0a0c0f;--bg2:#0e1115;--card:#111418;--card2:#161a1f;--line:#232830;--ink:#e6e8eb;--mute:#9aa2ac;--dim:#626a74;
+  --acc:#3fb950;--acc2:#4d9fff;--warn:#f5a623;--red:#e5372f;--mono:"SF Mono",ui-monospace,Menlo,monospace}
 html,body{background:var(--bg)}
-body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Helvetica Neue",sans-serif;font-feature-settings:"tnum" 1;
-  background-image:linear-gradient(rgba(47,226,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(47,226,255,.035) 1px,transparent 1px);background-size:40px 40px;background-attachment:fixed}
-h1,h2,h3{letter-spacing:.01em}
-/* cards and panels: glass with a cyan hairline */
-.card,.tile,.stat,.panel,.box,details,table,.dgx,.dgsec{border-color:var(--line)!important}
-.card,.tile,.stat,.panel,.box{background:linear-gradient(180deg,rgba(14,26,42,.92),rgba(8,16,26,.92))!important;box-shadow:inset 0 1px 0 rgba(47,226,255,.06),0 0 0 1px rgba(47,226,255,.03)}
-/* tabs */
-.tabs button,nav button{letter-spacing:.02em}
-.tabs button.on,.tabs button.active,nav button.on{color:var(--acc2)!important;box-shadow:inset 0 -2px 0 var(--acc2)!important}
-/* chips and pills */
-.chip,.pill{border-color:var(--line)!important}
-.chip.on,.chip.active{background:rgba(47,226,255,.14)!important;color:var(--acc2)!important;border-color:rgba(47,226,255,.5)!important}
+body{border-top:3px solid var(--warn);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;font-feature-settings:"tnum" 1}
+/* square, flat surfaces */
+.card,.tile,.netcard,.mon,details,table,.tablewrap,.chip,.pill,button,input,select,.tag,.seg{border-radius:2px!important}
+.card,.tile,.netcard,.mon{background:var(--card)!important;border:1px solid var(--line)!important;box-shadow:none!important}
+/* section labels read like a console */
+.tile .sv,.card .sv,th{letter-spacing:.12em;text-transform:uppercase;font-size:10px!important;font-weight:600}
+/* tabs: white label, amber underline */
+.tabs{border-bottom:1px solid var(--line)}
+.tabs button{letter-spacing:.1em;text-transform:uppercase;font-size:12px!important;font-weight:600}
+.tabs button.on{color:#fff!important;background:transparent!important;box-shadow:inset 0 -2px 0 var(--warn)!important}
+/* chips */
+.chip.on{background:#1b2028!important;color:#fff!important;border-color:var(--warn)!important}
 /* inputs */
-input,select,textarea{background:#07101a!important;border-color:var(--line)!important;color:var(--ink)!important}
-input:focus,select:focus{outline:none;border-color:var(--acc2)!important;box-shadow:0 0 0 3px rgba(47,226,255,.15)}
+input,select,textarea{background:#0d1014!important;border-color:var(--line)!important;color:var(--ink)!important}
+input:focus,select:focus{outline:none;border-color:var(--warn)!important}
 /* tables */
-th{color:var(--dim)!important;letter-spacing:.06em}
-tr:hover td{background:rgba(47,226,255,.04)}
-/* big numbers read as instruments */
-.big,.num,.freq,.stat b,.tile b{font-family:var(--mono)}
-::selection{background:rgba(47,226,255,.3)}
+th{color:var(--dim)!important}
+tr:hover td{background:#13171c}
+/* numbers read as instruments */
+.big,.num,.freq,.tile b{font-family:var(--mono)}
+::selection{background:rgba(245,166,35,.35)}
 /* the tab row scrolls sideways on narrow screens: a thin dark scrollbar, not a white bar */
-.tabs{scrollbar-width:thin;scrollbar-color:#1e3a52 transparent}
-.tabs::-webkit-scrollbar{height:4px}.tabs::-webkit-scrollbar-track{background:transparent}.tabs::-webkit-scrollbar-thumb{background:#1e3a52;border-radius:2px}
+.tabs{scrollbar-width:thin;scrollbar-color:#2a3038 transparent}
+.tabs::-webkit-scrollbar{height:4px}.tabs::-webkit-scrollbar-track{background:transparent}.tabs::-webkit-scrollbar-thumb{background:#2a3038;border-radius:2px}

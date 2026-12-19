@@ -7,47 +7,48 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
 :root{
-  --bg:#04070c; --bg2:#070d15; --panel:rgba(9,17,27,.86); --line:#13314a; --line2:#1d4a6b;
-  --text:#cfe6f5; --dim:#6f8ba1; --faint:#3c5468;
-  --cyan:#2fe2ff; --amber:#ffb627; --red:#ff3d55; --green:#3dffa2; --violet:#9d8cff;
+  --bg:#0a0c0f; --bg2:#0e1115; --panel:#111418; --line:#232830; --line2:#323944;
+  --text:#e6e8eb; --dim:#8b939d; --faint:#4b535d;
+  --cyan:#4d9fff; --amber:#f5a623; --red:#e5372f; --green:#3fb950; --violet:#9d8cff;
   --sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Helvetica Neue',Inter,'Segoe UI',Roboto,sans-serif;
   --mono:var(--sans); --cond:var(--sans); --fig:'SF Mono',ui-monospace,Menlo,monospace;
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.35;-webkit-font-smoothing:antialiased;font-feature-settings:"tnum" 1}
-body{background:
-  radial-gradient(1200px 600px at 70% -10%,rgba(47,226,255,.07),transparent 60%),
-  radial-gradient(900px 500px at -10% 110%,rgba(255,61,85,.05),transparent 60%),
-  linear-gradient(rgba(47,226,255,.035) 1px,transparent 1px) 0 0/100% 32px,
-  linear-gradient(90deg,rgba(47,226,255,.035) 1px,transparent 1px) 0 0/32px 100%,
-  var(--bg)}
-body::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px);mix-blend-mode:multiply;z-index:50}
+body{background:var(--bg)}
 button{font-family:inherit;color:inherit;background:none;border:0;cursor:pointer}
 a{color:var(--cyan)}
 
 /* ---------- top bar ---------- */
-.top{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:18px;padding:10px 16px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,rgba(7,14,22,.96),rgba(5,9,15,.9));position:relative;z-index:5}
-.brand{display:flex;flex-direction:column;line-height:1}
-.brand b{font-weight:700;font-size:20px;letter-spacing:.06em;color:#eef7ff}
-.brand b i{font-style:normal;color:var(--cyan)}
-.brand span{font-size:11px;letter-spacing:.08em;color:var(--dim);margin-top:4px}
-.pills{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
-.pill{display:flex;align-items:center;gap:7px;padding:5px 10px;border:1px solid var(--line);border-radius:999px;font-size:12px;letter-spacing:.02em;color:var(--dim);background:rgba(8,16,25,.7);white-space:nowrap}
+.top{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:stretch;gap:0;border-bottom:1px solid var(--line);background:#0d1014;position:relative;z-index:5;border-top:3px solid var(--amber)}
+.brand{display:flex;flex-direction:column;justify-content:center;line-height:1;padding:10px 18px;border-right:1px solid var(--line)}
+.brand b{font-weight:700;font-size:15px;letter-spacing:.16em;color:#fff}
+.brand span{font-size:10px;letter-spacing:.18em;color:var(--amber);margin-top:6px;font-weight:600}
+.strip{display:flex;min-width:0;overflow:hidden}
+.cell{display:flex;flex-direction:column;justify-content:center;gap:5px;padding:8px 14px;border-right:1px solid var(--line);min-width:0;flex:none;text-align:left;font:inherit;color:inherit;background:none}
+.cell small{display:flex;align-items:center;gap:6px;font-size:10px;font-weight:600;letter-spacing:.14em;color:var(--dim)}
+.cell b{font-family:var(--fig);font-size:12.5px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pills .cell:nth-child(2){flex:1 1 0;max-width:420px;min-width:120px}
+button.cell{cursor:pointer}button.cell:hover{background:#151a20}
+.pill{display:flex;align-items:center;gap:7px;padding:5px 10px;border:1px solid var(--line);border-radius:2px;font-size:12px;letter-spacing:.02em;color:var(--dim);background:rgba(8,16,25,.7);white-space:nowrap}
 .pill b{color:var(--text);font-weight:500}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--faint);box-shadow:0 0 0 0 currentColor}
+.dot{width:7px;height:7px;border-radius:1px;background:var(--faint);flex:none}
 .dot.g{background:var(--green);color:var(--green);animation:pulse 1.8s infinite}
 .dot.a{background:var(--amber);color:var(--amber)}
 .dot.r{background:var(--red);color:var(--red);animation:pulse 1s infinite}
 .dot.c{background:var(--cyan);color:var(--cyan)}
-@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 60%,transparent)}100%{box-shadow:0 0 0 8px transparent}}
-.clockbox{text-align:right;line-height:1}
-.clock{font-family:var(--fig);font-weight:600;font-size:30px;color:var(--amber);letter-spacing:.02em;text-shadow:0 0 18px rgba(255,182,39,.35)}
-.date{font-size:11px;letter-spacing:.06em;color:var(--dim);margin-top:4px}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.clockbox{display:grid;grid-template-columns:auto auto;grid-template-rows:1fr auto;column-gap:0;line-height:1;border-left:1px solid var(--line);background:#07090b}
+.ck{padding:8px 16px 4px;border-right:1px solid var(--line)}.ck.z{border-right:0}
+.ck small{display:block;font-size:10px;font-weight:600;letter-spacing:.14em;color:var(--dim);margin-bottom:5px}
+.clock{font-family:var(--fig);font-weight:500;font-size:26px;color:var(--amber);letter-spacing:.04em}
+.clock.zc{color:var(--text);font-size:26px}
+.date{grid-column:1 / -1;font-size:10px;font-weight:600;letter-spacing:.14em;color:var(--dim);padding:5px 16px 7px;border-top:1px solid var(--line);text-transform:uppercase}
 
 /* ---------- nav ---------- */
-.nav{display:flex;gap:2px;padding:0 16px;border-bottom:1px solid var(--line);background:rgba(5,9,15,.85)}
-.nav button{font-size:14px;font-weight:600;letter-spacing:.04em;padding:10px 16px;color:var(--dim);border-bottom:2px solid transparent}
-.nav button.on{color:var(--cyan);border-bottom-color:var(--cyan);text-shadow:0 0 12px rgba(47,226,255,.5)}
+.nav{display:flex;gap:0;padding:0 8px;border-bottom:1px solid var(--line);background:#0d1014}
+.nav button{font-size:12px;font-weight:600;letter-spacing:.14em;padding:11px 18px;color:var(--dim);border-bottom:2px solid transparent}
+.nav button.on{color:#fff;border-bottom-color:var(--amber)}
 .nav .sp{flex:1}
 .nav a{align-self:center;font-size:11px;letter-spacing:.12em;color:var(--dim);text-decoration:none;padding:4px 8px;border:1px solid var(--line);border-radius:3px}
 
@@ -60,14 +61,11 @@ main{height:calc(100% - 96px - 56px);min-height:0}
   grid-template-areas:"now map air" "fire map trans" "fire calls trans";gap:10px;padding:10px 12px;min-height:0}
 #p-now{grid-area:now}#p-fire{grid-area:fire}#p-map{grid-area:map}#p-calls{grid-area:calls}#p-air{grid-area:air}#p-trans{grid-area:trans}
 .col{display:contents}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:4px;display:flex;flex-direction:column;min-height:0;position:relative;overflow:hidden;backdrop-filter:blur(6px)}
-.panel::before{content:"";position:absolute;left:0;top:0;width:14px;height:14px;border-left:2px solid var(--cyan);border-top:2px solid var(--cyan);opacity:.7}
-.panel::after{content:"";position:absolute;right:0;bottom:0;width:14px;height:14px;border-right:2px solid var(--cyan);border-bottom:2px solid var(--cyan);opacity:.35}
-.ph{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);font-weight:600;font-size:12px;letter-spacing:.08em;color:var(--dim);text-transform:uppercase}
-.ph .n{color:var(--cyan)}
-body.alert #p-fire{border-color:rgba(255,61,85,.7);box-shadow:0 0 0 1px rgba(255,61,85,.25),0 0 30px rgba(255,61,85,.15)}
-body.alert #p-fire .ph{color:#ff8a98;background:linear-gradient(90deg,rgba(255,61,85,.18),transparent)}
-body.alert #p-fire::before,body.alert #p-fire::after{border-color:var(--red)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:2px;display:flex;flex-direction:column;min-height:0;position:relative;overflow:hidden}
+.ph{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);background:#0c0f12;font-weight:600;font-size:11px;letter-spacing:.14em;color:#c9ced4;text-transform:uppercase}
+.ph .n{color:var(--amber);font-family:var(--fig);font-weight:500}
+body.alert #p-fire{border-color:var(--red)}
+body.alert #p-fire .ph{color:#fff;background:var(--red)}body.alert #p-fire .ph .n,body.alert #p-fire .ph .r{color:#fff}
 .freq,.clock,.row .t,.tag{font-variant-numeric:tabular-nums}
 .panel{animation:boot .5s ease-out both}
 @keyframes boot{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
@@ -181,11 +179,12 @@ pre.log{margin:0;padding:12px;font-family:var(--fig);font-size:11px;color:var(--
 @media (max-width:760px){
   html,body{height:auto}
   body{font-size:13px;padding-bottom:64px}
-  .top{grid-template-columns:1fr auto;gap:8px;padding:10px 12px}
-  .pills{grid-column:1 / -1;order:3;justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
-  .pills::-webkit-scrollbar{display:none}
-  .clock{font-size:24px}
-  .brand b{font-size:17px;letter-spacing:.03em}.brand span{display:none}
+  .top{grid-template-columns:1fr auto}
+  .strip{grid-column:1 / -1;order:3;overflow-x:auto;scrollbar-width:none;border-top:1px solid var(--line)}
+  .strip::-webkit-scrollbar{display:none}
+  .cell{flex:none}#pills .cell:nth-child(2){max-width:260px}
+  .clock,.clock.zc{font-size:20px}.ck.z,.date{display:none}
+  .brand{padding:10px 12px}.brand b{font-size:13px;letter-spacing:.12em}
   .nav{display:none}
 
   main{height:auto}
@@ -208,9 +207,9 @@ pre.log{margin:0;padding:12px;font-family:var(--fig);font-size:11px;color:var(--
 </head>
 <body>
 <header class="top">
-  <div class="brand"><b>Toronto <i>·</i> Radio Ops</b><span>SDR Scanner · Etobicoke</span></div>
-  <div class="pills"><div class="pills" id="pills" style="display:contents"></div><span class="pill" id="feedage"></span><button class="pill" id="sharebtn" title="mattlock.ca/radio is fed only while you listen. Tap for a 2-hour scan that shares everything even when you are not listening." style="cursor:pointer;font:inherit"></button></div>
-  <div class="clockbox"><div class="clock" id="clock">--:--:--</div><div class="date"><span id="date"></span> · <span id="zulu" style="color:var(--cyan)"></span></div></div>
+  <div class="brand"><b>TORONTO RADIO OPERATIONS</b><span>SDR SCANNER · ETOBICOKE NODE</span></div>
+  <div class="strip"><div id="pills" style="display:contents"></div><span class="cell" id="feedage"></span><button class="cell" id="sharebtn" title="mattlock.ca/radio is fed only while you listen. Tap for a 2-hour scan that shares everything even when you are not listening." style="cursor:pointer;font:inherit"></button></div>
+  <div class="clockbox"><div class="ck"><small>LOCAL</small><div class="clock" id="clock">--:--:--</div></div><div class="ck z"><small>ZULU</small><div class="clock zc" id="zulu">--:--</div></div><div class="date" id="date"></div></div>
 </header>
 <nav class="nav" id="nav">
   <button data-v="ops" class="on">OPS</button><button data-v="chan">CHANNELS</button><button data-v="act">ACTIVITY</button><button data-v="sys">SYSTEM</button>
@@ -316,7 +315,7 @@ function hhmmss(t){ // "00:06:05" today -> epoch
 const modeOf=m=>{m=String(m||'').toUpperCase();return m==='AM'?'am':(m==='WFM'||m==='WBFM')?'wbfm':'fm';};
 
 /* ---------- clock ---------- */
-function tick(){const d=new Date();$('#clock').textContent=d.toLocaleTimeString('en-CA',{hour12:false});$('#date').textContent=d.toLocaleDateString('en-CA',{weekday:'short',day:'2-digit',month:'short'}).toUpperCase()+' TORONTO';$('#zulu').textContent=d.toISOString().slice(11,16)+'Z';}
+function tick(){const d=new Date();$('#clock').textContent=d.toLocaleTimeString('en-CA',{hour12:false});$('#date').textContent=d.toLocaleDateString('en-CA',{weekday:'short',day:'2-digit',month:'short'}).toUpperCase()+' TORONTO';$('#zulu').textContent=d.toISOString().slice(11,19);}
 setInterval(tick,1000);tick();
 
 /* ---------- actions ---------- */
@@ -360,11 +359,11 @@ function pills(){
   else if(sd&&sd.alive){eng=(sd.name||String(sd.target||'').split(':')[1]||'Digital channel');ed='g';}
   const sweep=st.running===true&&st.paused!==true;
   $('#pills').innerHTML=[
-    `<span class="pill" title="${usb} recent USB errors"><i class="dot ${lost?'r':'g'}"></i>Dongle <b>${lost?'disconnected':'connected'}</b></span>`,
-    `<span class="pill"><i class="dot ${ed}"></i>Listening <b>${esc(eng)}</b></span>`,
-    `<span class="pill"><i class="dot ${sweep?'c':''}"></i>Scan <b>${sweep?'running':(analog||(sd&&sd.alive)?'paused while listening':'resumes in 60 s')}</b></span>`,
-    `<span class="pill"><i class="dot a"></i>Aircraft <b>${air.n_air??'–'}</b></span>`,
-    `<span class="pill"><i class="dot ${fireActive()?'r':''}"></i>Fire/EMS <b>${fireActive()?'active':'quiet'}</b></span>`
+    `<span class="cell" title="${usb} recent USB errors"><small><i class="dot ${lost?'r':'g'}"></i>DONGLE</small><b>${lost?'LOST':'OK'}</b></span>`,
+    `<span class="cell"><small><i class="dot ${ed}"></i>LISTENING</small><b>${esc(eng)}</b></span>`,
+    `<span class="cell"><small><i class="dot ${sweep?'c':''}"></i>SCAN</small><b>${sweep?'running':(analog||(sd&&sd.alive)?'paused':'resumes')}</b></span>`,
+    `<span class="cell"><small><i class="dot a"></i>AIRCRAFT</small><b>${air.n_air??'–'}</b></span>`,
+    `<span class="cell"><small><i class="dot ${fireActive()?'r':''}"></i>FIRE/EMS</small><b>${fireActive()?'ACTIVE':'quiet'}</b></span>`
   ].join('');
 }
 function now(){
@@ -575,19 +574,19 @@ poll.rare();poll.slow();poll.mid();poll.fast();
 const CTL=location.protocol+'//'+location.hostname+':8766';let SHARE=null;
 async function shareStatus(){try{SHARE=await fetch(CTL+'/status',{cache:'no-store'}).then(r=>r.json());}catch(e){SHARE=null;}paintShare();}
 function paintShare(){const b=$('#sharebtn');if(!b)return;const s=SHARE;
-  if(!s){b.innerHTML='<i class="dot"></i>mattlock.ca/radio <b>feed off</b>';return;}
+  if(!s){b.innerHTML='<small><i class="dot"></i>MATTLOCK.CA/RADIO</small><b>feed off</b>';return;}
   const left=s.boost_until?Math.max(0,s.boost_until-Date.now()/1000):0;
-  if(left>0){const h=Math.floor(left/3600),m=Math.round(left%3600/60);b.innerHTML=`<i class="dot g"></i>2-hour scan <b>${h?h+' h ':''}${m} min left · tap to stop</b>`;}
-  else if(s.listening)b.innerHTML='<i class="dot g"></i>mattlock.ca/radio <b>live while listening · tap for 2-hour scan</b>';
-  else b.innerHTML='<i class="dot"></i>mattlock.ca/radio <b>resting · tap for 2-hour scan</b>';}
+  if(left>0){const h=Math.floor(left/3600),m=Math.round(left%3600/60);b.innerHTML=`<small><i class="dot g"></i>2-HOUR SCAN</small><b>${h?h+' h ':''}${m} min left · tap to stop</b>`;}
+  else if(s.listening)b.innerHTML='<small><i class="dot g"></i>MATTLOCK.CA/RADIO</small><b>live while listening · tap for 2-hour scan</b>';
+  else b.innerHTML='<small><i class="dot"></i>MATTLOCK.CA/RADIO</small><b>resting · tap for 2-hour scan</b>';}
 document.addEventListener('click',async e=>{if(!e.target.closest('#sharebtn'))return;const on=SHARE&&SHARE.boost_until>Date.now()/1000;
   try{SHARE=await fetch(CTL+'/boost?hours='+(on?0:2),{cache:'no-store'}).then(r=>r.json());toast(on?'2-hour scan stopped - the feed rests unless you are listening':'2-hour scan on - mattlock.ca/radio gets everything for 2 hours');}catch(x){toast('The feed is not running on this Mac');}paintShare();});
 if(!REMOTE){shareStatus();setInterval(shareStatus,15000);}
 if(REMOTE){document.body.classList.add('remote');setInterval(poll.fast,10000);setInterval(poll.mid,10000);setInterval(poll.slow,60000);setInterval(poll.rare,60000);setInterval(feedAge,5000);}
 else{setInterval(poll.fast,1500);setInterval(poll.mid,5000);setInterval(poll.slow,12000);setInterval(poll.rare,60000);}
-function feedAge(){const sn=SNAP.live;const el=$('#feedage');if(!el)return;if(!sn||!sn.at){el.innerHTML='<i class="dot"></i>Feed <b>connecting…</b>';return;}
-  if(sn.idle){el.innerHTML='<i class="dot"></i>Feed <b>resting · not listening since '+new Date(sn.at*1000).toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit',hour12:false})+'</b>';return;}
-  const age=Math.max(0,Math.round(Date.now()/1000-sn.at));const off=age>90;el.innerHTML=`<i class="dot ${off?'r':'g'}"></i>Feed <b>${off?'offline since '+new Date(sn.at*1000).toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit',hour12:false}):'live · '+age+' s ago'}</b>`;}
+function feedAge(){const sn=SNAP.live;const el=$('#feedage');if(!el)return;if(!sn||!sn.at){el.innerHTML='<small><i class="dot"></i>FEED</small><b>connecting…</b>';return;}
+  if(sn.idle){el.innerHTML='<small><i class="dot"></i>FEED</small><b>resting · not listening since '+new Date(sn.at*1000).toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit',hour12:false})+'</b>';return;}
+  const age=Math.max(0,Math.round(Date.now()/1000-sn.at));const off=age>90;el.innerHTML=`<small><i class="dot ${off?'r':'g'}"></i>FEED</small><b>${off?'offline since '+new Date(sn.at*1000).toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit',hour12:false}):'live · '+age+' s'}</b>`;}
 setInterval(()=>{if(view==='ops'){now();calls();fire();onair();}},1000);
 </script>
 </body>
