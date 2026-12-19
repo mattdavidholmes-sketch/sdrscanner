@@ -105,6 +105,17 @@ body.alert #p-fire::before,body.alert #p-fire::after{border-color:var(--red)}
 .row.hot b{color:var(--green)}
 .row.fire b{color:#ff8a98}
 .row.enc{opacity:.42}
+.dsec{padding:14px 12px 6px;font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--cyan);border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:baseline}
+.dsec small{font-size:11px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--faint)}
+details.dg{border-bottom:1px solid rgba(19,49,74,.55)}
+details.dg>summary{list-style:none;cursor:pointer}details.dg>summary::-webkit-details-marker{display:none}
+details.dg>summary .row{border-bottom:0}
+details.dg .freqs{padding:2px 12px 10px 52px}
+details.dg .freqs .row{padding:5px 0;grid-template-columns:auto 1fr auto}
+.chev{color:var(--faint);font-size:12px;transition:transform .15s}details.dg[open] .chev{transform:rotate(90deg)}
+.scanbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+.scanbar .st{font-size:12px;color:var(--dim)}
+.btn.on{border-color:var(--green);color:var(--green)}
 .tag{font-size:10px;font-weight:600;letter-spacing:.04em;padding:2px 7px;border-radius:999px;border:1px solid var(--line2);color:var(--dim);white-space:nowrap}
 .tag.g{color:var(--green);border-color:rgba(61,255,162,.5)}
 .tag.r{color:var(--red);border-color:rgba(255,61,85,.5)}
@@ -318,7 +329,9 @@ document.addEventListener('click',e=>{
   if(a==='tune')playAnalog(b.dataset.mhz,b.dataset.mode,b.dataset.name);
   else if(a==='clip')playClip(b.dataset.file,b);
   else if(a==='stop')stopAll();
-  else if(a==='p25')fetch('/api/sdrt/play?target='+encodeURIComponent(b.dataset.target)).then(()=>{toast('Starting SDRTrunk · '+b.dataset.target);setTimeout(poll.fast,1500);});
+  else if(a==='p25'||a==='sdrt'){e.preventDefault();fetch('/api/sdrt/play?target='+encodeURIComponent(b.dataset.target)).then(r=>r.json()).then(r=>{toast(r.error||('Decoding · '+(b.dataset.name||r.name||b.dataset.target)));setTimeout(poll.fast,1500);}).catch(()=>toast('Could not start SDRTrunk'));}
+  else if(a==='dscan'){e.preventDefault();const on=b.classList.contains('on');fetch('/api/sdrt/dmrscan?on='+(on?0:1)+'&kind='+b.dataset.kind+'&step=90').then(r=>r.json()).then(r=>{toast(r.error||(on?'Scan stopped':'Scanning '+b.textContent.replace(/^Scan /,'')+' · '+((r.scan||{}).windows||'')+' windows'));loadDigital(true);setTimeout(poll.fast,1500);});}
+  else if(a==='dnext'){e.preventDefault();fetch('/api/sdrt/dmrscan?next=1').then(()=>loadDigital(true));}
 });
 function setView(v){view=v;document.querySelectorAll('.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));document.querySelectorAll('#nav button,#mnav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));if(v==='ops'&&D.map)setTimeout(()=>D.map.invalidateSize(),60);render();}
 document.querySelectorAll('#nav button,#mnav button').forEach(b=>b.onclick=()=>setView(b.dataset.v));
@@ -439,6 +452,8 @@ function chan(){
   const all=((D.st||{}).hits||[]);const cats=['All',...[...new Set(all.map(h=>h.cat).filter(Boolean))].sort()];
   $('#cchips').innerHTML=cats.map(c=>`<button class="chip ${c===chanCat?'on':''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('');
   $('#cchips').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{chanCat=b.dataset.cat;chan();});
+  if(chanCat==='Digital'){digitalView();return;}
+  $('#chlist')._dg=null;
   const q=($('#q').value||'').toLowerCase().trim();const n=Date.now()/1000;
   const rows=all.filter(h=>(chanCat==='All'||h.cat===chanCat)&&(!q||(String(h.mhz)+' '+h.name+' '+h.service+' '+h.cat).toLowerCase().includes(q))).sort((a,b)=>(b.heard_sort||0)-(a.heard_sort||0)).slice(0,300);
   $('#chcount').textContent=rows.length+' of '+all.length;
@@ -446,6 +461,65 @@ function chan(){
     return `<div class="row">${dig?'<span class="tag v">P25</span>':`<button class="play" data-act="tune" data-mhz="${h.mhz}" data-mode="${modeOf(h.mode)}" data-name="${esc(h.name)}">${PLAY}</button>`}<div class="m"><b>${(+h.mhz).toFixed(4)} · ${esc(h.name)}</b><span>${esc(h.service||h.cat||'')} · ${esc(h.mode||'')}</span></div><div style="text-align:right"><span class="tag ${ev[1]}">${ev[0]}</span><div class="t" style="margin-top:4px">${age}</div></div></div>`;}).join('')||'<div class="empty">No channels match.</div>';
 }
 $('#q').addEventListener('input',()=>chan());
+
+/* ---------- digital (organised like the classic Digital tab) ---------- */
+let DG=null,DGS=null,DGt=0;
+async function loadDigital(force){
+  if(!force&&DG&&Date.now()-DGt<60000){try{DGS=await fetch('/api/sdrt/dmrscan',{cache:'no-store'}).then(r=>r.json());}catch(e){}if(view==='chan'&&chanCat==='Digital')digitalView();return;}
+  try{const [d,sc]=await Promise.all([fetch('/api/digital').then(r=>r.json()),fetch('/api/sdrt/dmrscan',{cache:'no-store'}).then(r=>r.json())]);DG=d;DGS=sc;DGt=Date.now();}catch(e){}
+  if(view==='chan'&&chanCat==='Digital')digitalView();
+}
+setInterval(()=>{if(view==='chan'&&chanCat==='Digital'&&!document.hidden)loadDigital();},5000);
+function digitalView(){
+  const L=$('#chlist');if(!DG){L.innerHTML='<div class="empty">Loading digital systems…</div>';loadDigital(true);return;}
+  const q=($('#q').value||'').toLowerCase().trim(),m=D.meter||{},sd=m.sdrtrunk||{},cur=sd.alive?String(sd.target||''):'';
+  const heardCC=new Set((DG.cc||[]).map(c=>(+c.mhz).toFixed(4)));
+  const TG={};(D.tgs||[]).forEach(t=>{(TG[t.group]=TG[t.group]||[]).push(t);});
+  const mt=t=>!q||t.toLowerCase().includes(q);
+  const pbtn=(target,name)=>`<button class="play" data-act="sdrt" data-target="${esc(target)}" data-name="${esc(name)}" title="Decode with SDRTrunk">${PLAY}</button>`;
+  const frow=(f,target,name,note)=>`<div class="row">${pbtn(target,name)}<div class="m"><b>${(+f).toFixed(f>700?5:4)} MHz</b><span>${esc(note||'')}</span></div><span></span></div>`;
+  const group=(target,title,sub,badge,freqs,hot,cls)=>`<details class="dg"><summary><div class="row ${hot?'hot':''} ${cls||''}">${pbtn(target,title)}<div class="m"><b>${esc(title)}</b><span>${esc(sub)}</span></div><div style="display:flex;gap:8px;align-items:center">${hot?'<span class="tag g">DECODING</span>':badge}<span class="chev">▶</span></div></div></summary><div class="freqs">${freqs}</div></details>`;
+  let h='';
+  // scan controls
+  const sc=DGS||{},kindName={p25:'P25 sites',dmr:'DMR',nxdn:'NXDN'};
+  h+=`<div class="scanbar">${['p25','nxdn','dmr'].map(k=>`<button class="btn ${sc.on&&sc.kind===k?'on':''}" data-act="dscan" data-kind="${k}">${sc.on&&sc.kind===k?'■ Stop ':'Scan '}${kindName[k]}</button>`).join('')}${sc.on?`<button class="btn" data-act="dnext">Skip window</button><span class="st">Window ${sc.window}/${sc.windows} · ${esc(sc.name||'')} · ${sc.left} s left${sc.running?'':' · SDRTrunk starting…'}</span>`:'<span class="st">One dongle hears one site or window at a time. A scan steps through them and stays on whatever is talking.</span>'}</div>`;
+  // P25 fire / paramedics
+  const sites=(DG.sites||[]).filter(x=>!/Metrolinx/.test(x.site));
+  sites.sort((a,b)=>(/All 4/.test(b.site)?1:0)-(/All 4/.test(a.site)?1:0));
+  const fe=sites.filter(x=>mt(x.site+' '+x.label));
+  if(fe.length){
+    const fire=(TG.Fire||[]).length,ems=(TG.Paramedics||[]).length;
+    h+=`<div class="dsec">Toronto Fire + Paramedics · P25 <small>${fire} fire and ${ems} paramedic talkgroups heard</small></div>`;
+    h+=fe.map(x=>{const direct=x.cc.length===1,n=x.cc.filter(f=>heardCC.has((+f).toFixed(4))).length,t='p25:'+x.site;
+      return group(t,x.site,direct?'Direct voice channel · no control channel needed':(/All 4/.test(x.site)?'Every Fire and EMS site in one stream · '+x.cc.length+' control channels':'P25 trunked · '+x.cc.length+' control channels'),n?'<span class="tag v">HEARD</span>':'',
+        x.cc.map(f=>frow(f,direct?t:'probe:'+(+f).toFixed(4),x.site+' '+(+f).toFixed(5),direct?'voice channel':(heardCC.has((+f).toFixed(4))?'control channel · heard by the sweep':'control channel'))).join(''),cur===t,'fire');}).join('');
+  }
+  // P25 transit
+  const mx=(DG.sites||[]).filter(x=>/Metrolinx/.test(x.site)&&mt(x.site+' '+x.label));
+  if(mx.length){h+=`<div class="dsec">GO Transit / Metrolinx · P25 <small>Willowbrook Yard, Union Station, GO dispatch</small></div>`;
+    h+=mx.map(x=>{const t='p25:'+x.site;return group(t,'Metrolinx Central','Willowbrook Yard, Union Station (USRC), GO dispatch, trains · '+x.cc.length+' control channels','',x.cc.map(f=>frow(f,'probe:'+(+f).toFixed(4),'Metrolinx '+(+f).toFixed(5),'control channel')).join(''),cur===t);}).join('');}
+  // NXDN
+  const nx=(DG.nxdn||[]).filter(t=>!t.go||/all Toronto/.test(t.name)).filter(t=>mt(t.name+' '+(t.names||[]).join(' ')));
+  if(nx.length){const nch=nx.reduce((a,t)=>a+t.mhz.length,0),on=sc.on&&sc.kind==='nxdn';
+    h+=`<div class="dsec">GO Transit rail + Toronto · NXDN <small>${nx.length} windows · ${nch} channels</small></div>`;
+    h+=`<details class="dg"><summary><div class="row ${on?'hot':''}"><button class="play" data-act="dscan" data-kind="nxdn" title="Scan every NXDN window, GO train dispatch first">${on?'■':PLAY}</button><div class="m"><b>All Toronto NXDN</b><span>GO train dispatch first, then every licensed NXDN window · moves on after 60 s of quiet</span></div><div style="display:flex;gap:8px;align-items:center">${on?'<span class="tag g">SCANNING</span>':''}<span class="chev">▶</span></div></div></summary><div class="freqs">${
+      nx.map(t=>`<div class="row" style="margin-top:6px">${pbtn('nxdng:'+t.mhz.map(f=>f.toFixed(4)).join(','),t.name)}<div class="m"><b>${esc(t.name)}</b><span>${t.mhz.length} channels · decoded together</span></div><span></span></div>`+t.mhz.map((f,i)=>frow(f,'nxdng:'+f.toFixed(4),(t.names||[])[i]||t.name,(t.names||[])[i]||'')).join('')).join('')}</div></details>`;}
+  // trunked DMR
+  const dt=(DG.dmr_trunked||[]).filter(t=>mt(t.name));
+  if(dt.length){h+=`<div class="dsec">Trunked DMR systems</div>`;
+    h+=dt.map(t=>{const tg='dmrt:'+(+t.cc).toFixed(4),[nm,sub]=t.name.split(' - ');return group(tg,nm,(sub||'DMR trunked')+' · '+t.mhz.length+' channels','',[t.cc].concat(t.mhz.filter(f=>f!==t.cc)).map((f,i)=>frow(f,'dmr:'+(+f).toFixed(4),nm+' '+(+f).toFixed(4),i===0?'control channel':'voice channel')).join(''),cur===tg);}).join('');}
+  // DMR groups
+  const gs=(DG.dmr_groups||[]).filter(g=>mt(g.name+' '+(g.names||[]).join(' ')));
+  if(gs.length){h+=`<div class="dsec">DMR channel groups <small>${(DG.dmr||[]).length} channels in ${gs.length} groups · ▶ on a group decodes all of it at once</small></div>`;
+    h+=gs.map(g=>{const tg='dmrg:'+g.mhz.map(f=>f.toFixed(4)).join(',');return group(tg,g.name,g.mhz.length+' channels · '+g.mhz[0].toFixed(3)+(g.mhz.length>1?' - '+g.mhz[g.mhz.length-1].toFixed(3):'')+' MHz','',g.mhz.map((f,i)=>frow(f,'dmr:'+f.toFixed(4),(g.names||[])[i]||g.name,(g.names||[])[i]||'')).join(''),cur===tg||cur.startsWith('dmrg:'+g.mhz[0].toFixed(4)));}).join('');}
+  // keep open sections open across refreshes
+  if(L._dg===h&&L.querySelector('.scanbar'))return; L._dg=h;
+  const open=new Set([...L.querySelectorAll('details.dg[open] b')].map(b=>b.textContent));
+  L.innerHTML=h||'<div class="empty">No digital systems match.</div>';
+  L.querySelectorAll('details.dg').forEach(d=>{const b=d.querySelector('summary b');if(b&&open.has(b.textContent))d.open=true;});
+  $('#chcount').textContent=(DG.sites||[]).length+' P25 sites · '+((DG.nxdn||[]).length)+' NXDN · '+(DG.dmr||[]).length+' DMR';
+}
+document.addEventListener('click',e=>{if(e.target.closest('summary [data-act]'))e.preventDefault();},true);
 function act(){
   const items=[];
   (D.recs||[]).forEach(r=>items.push({ts:parseDay(r.time),k:'rec',r}));
