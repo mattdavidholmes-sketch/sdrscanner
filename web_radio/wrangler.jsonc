@@ -1,0 +1,13 @@
+{
+  // mattlock.ca/radio - the read-only Toronto Radio Ops page. Its own Worker, so the Hartl worker (mattlock.ca/*) is untouched:
+  // Cloudflare sends mattlock.ca/radio* here because it is the more specific route.
+  "name": "mattlock-radio",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "mattlock.ca/radio*", "zone_name": "mattlock.ca" }, { "pattern": "www.mattlock.ca/radio*", "zone_name": "mattlock.ca" }],
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true, "html_handling": "none", "not_found_handling": "none" },
+  "durable_objects": { "bindings": [{ "name": "FEED", "class_name": "Feed" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Feed"] }],
+  "observability": { "enabled": true }
+}

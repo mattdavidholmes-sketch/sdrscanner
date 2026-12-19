@@ -116,6 +116,9 @@ details.dg .freqs .row{padding:5px 0;grid-template-columns:auto 1fr auto}
 .scanbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
 .scanbar .st{font-size:12px;color:var(--dim)}
 .btn.on{border-color:var(--green);color:var(--green)}
+body.remote .play,body.remote [data-act],body.remote .nowbtns,body.remote .scanbar,body.remote .nav a,body.remote #p-ctl,body.remote #p-log{display:none!important}
+body.remote .row{grid-template-columns:1fr auto}body.remote details.dg .freqs{padding-left:24px}
+#feedage{display:none}body.remote #feedage{display:flex}
 .tag{font-size:10px;font-weight:600;letter-spacing:.04em;padding:2px 7px;border-radius:999px;border:1px solid var(--line2);color:var(--dim);white-space:nowrap}
 .tag.g{color:var(--green);border-color:rgba(61,255,162,.5)}
 .tag.r{color:var(--red);border-color:rgba(255,61,85,.5)}
@@ -206,7 +209,7 @@ pre.log{margin:0;padding:12px;font-family:var(--fig);font-size:11px;color:var(--
 <body>
 <header class="top">
   <div class="brand"><b>Toronto <i>·</i> Radio Ops</b><span>SDR Scanner · Etobicoke</span></div>
-  <div class="pills" id="pills"></div>
+  <div class="pills"><div class="pills" id="pills" style="display:contents"></div><span class="pill" id="feedage"></span></div>
   <div class="clockbox"><div class="clock" id="clock">--:--:--</div><div class="date"><span id="date"></span> · <span id="zulu" style="color:var(--cyan)"></span></div></div>
 </header>
 <nav class="nav" id="nav">
@@ -266,13 +269,13 @@ pre.log{margin:0;padding:12px;font-family:var(--fig);font-size:11px;color:var(--
   <section class="view sysgrid" id="v-sys">
     <div class="panel"><div class="ph"><span class="n">S1</span> Receiver (dongle)</div><dl class="kv" id="sysrx"></dl></div>
     <div class="panel"><div class="ph"><span class="n">S2</span> Receiver</div><dl class="kv" id="syseng"></dl></div>
-    <div class="panel"><div class="ph"><span class="n">S3</span> Controls</div>
+    <div class="panel" id="p-ctl"><div class="ph"><span class="n">S3</span> Controls</div>
       <div style="padding:12px;display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn" id="btnrestart">Restart app when idle</button>
         <a class="btn" href="/" style="text-decoration:none">Classic dashboard</a>
         <a class="btn" href="/api/chirp" style="text-decoration:none">Download CHIRP file</a>
       </div></div>
-    <div class="panel" style="grid-column:1 / -1"><div class="ph"><span class="n">S4</span> Scanner log</div><pre class="log" id="syslog"></pre></div>
+    <div class="panel" id="p-log" style="grid-column:1 / -1"><div class="ph"><span class="n">S4</span> Scanner log</div><pre class="log" id="syslog"></pre></div>
   </section>
 </main>
 
@@ -293,7 +296,17 @@ const D={st:null,meter:null,calls:[],tgs:[],air:null,recs:[],nets:null,hist:null
 const PLAY='<svg viewBox="0 0 10 12"><path d="M0 0l10 6-10 6z"/></svg>';
 let view='ops', chanCat='All', showEnc=false;
 
-async function J(url,ms=8000){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);try{const r=await fetch(url,{cache:'no-store',signal:c.signal});return r.ok?await r.json():null;}catch(e){return null;}finally{clearTimeout(t);}}
+/* mattlock.ca/radio: the same page, read-only, fed by the snapshot this Mac pushes to Cloudflare. No controls, no audio. */
+const REMOTE=/^\/radio(\/|$)/.test(location.pathname);
+const RMAP={'/meter':['live','meter'],'/api/sdrt/calls':['live','calls'],'/api/aircraft':['live','aircraft'],'/api/sdrt/dmrscan':['live','dmrscan'],
+  '/api/state':['slow','state'],'/api/sdrt/talkgroups':['slow','tgs'],'/api/recordings':['slow','recs'],'/api/nets':['slow','nets'],'/api/history':['slow','hist'],'/api/map':['slow','map'],'/api/digital':['slow','digital']};
+const SNAP={live:null,slow:null,liveT:0,slowT:0};
+async function snapGet(part,maxAge){if(SNAP[part]&&Date.now()-SNAP[part+'T']<maxAge)return SNAP[part];
+  try{const r=await fetch('api/'+part,{cache:'no-store'});if(r.status===401){location.reload();return null;}if(r.ok){SNAP[part]=await r.json();SNAP[part+'T']=Date.now();}}catch(e){}return SNAP[part];}
+async function J(url,ms=8000){
+  if(REMOTE){const k=RMAP[url.split('?')[0]];if(!k)return null;const sn=await snapGet(k[0],k[0]==='live'?8000:50000);return sn&&sn.data?sn.data[k[1]]??null:null;}
+  return J0(url,ms);}
+async function J0(url,ms=8000){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);try{const r=await fetch(url,{cache:'no-store',signal:c.signal});return r.ok?await r.json():null;}catch(e){return null;}finally{clearTimeout(t);}}
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2600);}
 function ago(sec){if(sec==null||isNaN(sec))return '';sec=Math.max(0,sec);if(sec<60)return Math.round(sec)+'s';if(sec<3600)return Math.round(sec/60)+'m';if(sec<86400)return Math.round(sec/3600)+'h';return Math.round(sec/86400)+'d';}
 function parseDay(s){ // "Dec 19 00:02:15" -> epoch s
@@ -465,8 +478,8 @@ $('#q').addEventListener('input',()=>chan());
 /* ---------- digital (organised like the classic Digital tab) ---------- */
 let DG=null,DGS=null,DGt=0;
 async function loadDigital(force){
-  if(!force&&DG&&Date.now()-DGt<60000){try{DGS=await fetch('/api/sdrt/dmrscan',{cache:'no-store'}).then(r=>r.json());}catch(e){}if(view==='chan'&&chanCat==='Digital')digitalView();return;}
-  try{const [d,sc]=await Promise.all([fetch('/api/digital').then(r=>r.json()),fetch('/api/sdrt/dmrscan',{cache:'no-store'}).then(r=>r.json())]);DG=d;DGS=sc;DGt=Date.now();}catch(e){}
+  if(!force&&DG&&Date.now()-DGt<60000){const sc=await J('/api/sdrt/dmrscan');if(sc)DGS=sc;if(view==='chan'&&chanCat==='Digital')digitalView();return;}
+  const [d,sc]=await Promise.all([J('/api/digital'),J('/api/sdrt/dmrscan')]);if(d){DG=d;DGt=Date.now();}if(sc)DGS=sc;
   if(view==='chan'&&chanCat==='Digital')digitalView();
 }
 setInterval(()=>{if(view==='chan'&&chanCat==='Digital'&&!document.hidden)loadDigital();},5000);
@@ -558,7 +571,10 @@ const poll={
 };
 function mergeCalls(latest){const key=c=>c.t+'|'+c.to+'|'+c.from;const have=new Set((D.calls||[]).map(key));const add=latest.filter(c=>!have.has(key(c)));return add.concat(D.calls||[]).slice(0,200);}
 poll.rare();poll.slow();poll.mid();poll.fast();
-setInterval(poll.fast,1500);setInterval(poll.mid,5000);setInterval(poll.slow,12000);setInterval(poll.rare,60000);
+if(REMOTE){document.body.classList.add('remote');setInterval(poll.fast,10000);setInterval(poll.mid,10000);setInterval(poll.slow,60000);setInterval(poll.rare,60000);setInterval(feedAge,5000);}
+else{setInterval(poll.fast,1500);setInterval(poll.mid,5000);setInterval(poll.slow,12000);setInterval(poll.rare,60000);}
+function feedAge(){const sn=SNAP.live;const el=$('#feedage');if(!el)return;if(!sn||!sn.at){el.innerHTML='<i class="dot"></i>Feed <b>connecting…</b>';return;}
+  const age=Math.max(0,Math.round(Date.now()/1000-sn.at));const off=age>90;el.innerHTML=`<i class="dot ${off?'r':'g'}"></i>Feed <b>${off?'offline since '+new Date(sn.at*1000).toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit',hour12:false}):'live · '+age+' s ago'}</b>`;}
 setInterval(()=>{if(view==='ops'){now();calls();fire();onair();}},1000);
 </script>
 </body>

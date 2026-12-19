@@ -4120,5 +4120,10 @@ if __name__ == "__main__":
     print(f"Dashboard v2: http://localhost:{PORT}   (phone: http://{v1.lan_ip()}:{PORT})   Ctrl-C to stop")
     if sys.platform == "darwin" and not os.environ.get("SDR_RESTARTED"):   # (v185) a cold start opens the dashboard once; a restart of itself does not open another tab
         subprocess.Popen(["open", f"http://localhost:{PORT}"])
+    def _radio_feed():   # (19 Dec 2026) mattlock.ca/radio: start the read-only feed once the server answers, only when it has been set up and is not already running
+        time.sleep(8)
+        if os.path.exists(os.path.expanduser("~/Library/Application Support/SDR Scanner/radio_push.json")) and subprocess.call(["pgrep", "-f", "radio_push.py"], stdout=subprocess.DEVNULL) != 0:
+            subprocess.Popen([sys.executable, os.path.join(HERE, "radio_push.py")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    threading.Thread(target=_radio_feed, daemon=True).start()
     try: ThreadingHTTPServer(("0.0.0.0", PORT), H2).serve_forever()
     finally: v1.stop_player()

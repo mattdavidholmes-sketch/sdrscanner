@@ -7,7 +7,7 @@ APP="$HOME/Library/Application Support/SDR Scanner"
 launchctl bootout "gui/$(id -u)/com.sdrscanner.dashboard" 2>/dev/null
 [ -f "$HOME/Library/LaunchAgents/com.sdrscanner.dashboard.plist" ] && mkdir -p "$APP" && mv -f "$HOME/Library/LaunchAgents/com.sdrscanner.dashboard.plist" "$APP/com.sdrscanner.dashboard.plist.off"
 touch stop_loop
-pkill -f "dashboard2.py"; pkill -f "sdr-trunk"; pkill -x rtl_fm; pkill -x rtl_power; pkill -x rtl_sdr; pkill -x sox; pkill -x play; pkill -x icecast
+pkill -f "dashboard2.py"; pkill -f "radio_push.py"; pkill -f "sdr-trunk"; pkill -x rtl_fm; pkill -x rtl_power; pkill -x rtl_sdr; pkill -x sox; pkill -x play; pkill -x icecast
 sleep 4
 echo "$(date '+%m-%d %H:%M:%S')  scanner turned OFF (Stop scanner.command) - login watchdog removed" >> events.log
 echo
