@@ -263,35 +263,126 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
 /* (v236) the countdown under a net's time ("in 10 h 34 min") ran under the play button: it wraps inside its column, and the column is wider on a wide screen */
 .nr .nt small{white-space:normal;display:inline-block;line-height:1.15}
 @media(min-width:761px){.nr{grid-template-columns:98px 36px minmax(0,1fr) auto}}
-</style><style>/* (19 Dec 2026) Toronto Radio Ops look for the classic app - colours, surfaces and type only.
-   Same page, same tabs, same channels, same buttons as http://localhost:8765. Served at /ops; the classic page at / is never changed by this file. */
-:root{--bg:#05080d;--bg2:#08101a;--card:#0a1320;--card2:#0e1a2a;--line:#16324a;--ink:#e8f2f9;--mute:#8ea6b8;--dim:#5d7488;
-  --acc:#3dffa2;--acc2:#2fe2ff;--warn:#ffb23d;--red:#ff4d5e;--mono:"SF Mono",ui-monospace,Menlo,monospace}
+</style><style>@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+/* (19 Dec 2026) "Luxury, easy to read": deep navy, warm ivory text, champagne-gold accent, one refined typeface (Plus Jakarta Sans).
+   Layout in the manner of D-Tools Cloud: a fixed sidebar for the sections, a clean top bar, calm cards.
+   Same page, same tabs, same channels, same buttons as http://localhost:8765. Served at /ops only; / is never changed by this file. */
+:root{
+  --bg:#0c1220; --bg2:#0f1626; --card:#141c2d; --card2:#1a2438; --line:#25314a; --ink:#f4efe4; --mute:#b3bccb; --dim:#7d889c;
+  --acc:#4cc38a; --acc2:#7fb0ff; --warn:#d9b26a; --red:#ef6b6b;
+  --gold:#c9a85c; --gold2:#e3c98d; --side:#0a0f1b;
+  --mono:"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,sans-serif;
+}
 html,body{background:var(--bg)}
-body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Helvetica Neue",sans-serif;font-feature-settings:"tnum" 1;
-  background-image:linear-gradient(rgba(47,226,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(47,226,255,.035) 1px,transparent 1px);background-size:40px 40px;background-attachment:fixed}
-h1,h2,h3{letter-spacing:.01em}
-/* cards and panels: glass with a cyan hairline */
-.card,.tile,.stat,.panel,.box,details,table,.dgx,.dgsec{border-color:var(--line)!important}
-.card,.tile,.stat,.panel,.box{background:linear-gradient(180deg,rgba(14,26,42,.92),rgba(8,16,26,.92))!important;box-shadow:inset 0 1px 0 rgba(47,226,255,.06),0 0 0 1px rgba(47,226,255,.03)}
-/* tabs */
-.tabs button,nav button{letter-spacing:.02em}
-.tabs button.on,.tabs button.active,nav button.on{color:var(--acc2)!important;box-shadow:inset 0 -2px 0 var(--acc2)!important}
-/* chips and pills */
-.chip,.pill{border-color:var(--line)!important}
-.chip.on,.chip.active{background:rgba(47,226,255,.14)!important;color:var(--acc2)!important;border-color:rgba(47,226,255,.5)!important}
-/* inputs */
-input,select,textarea{background:#07101a!important;border-color:var(--line)!important;color:var(--ink)!important}
-input:focus,select:focus{outline:none;border-color:var(--acc2)!important;box-shadow:0 0 0 3px rgba(47,226,255,.15)}
-/* tables */
-th{color:var(--dim)!important;letter-spacing:.06em}
-tr:hover td{background:rgba(47,226,255,.04)}
-/* big numbers read as instruments */
-.big,.num,.freq,.stat b,.tile b{font-family:var(--mono)}
-::selection{background:rgba(47,226,255,.3)}
-/* the tab row scrolls sideways on narrow screens: a thin dark scrollbar, not a white bar */
-.tabs{scrollbar-width:thin;scrollbar-color:#1e3a52 transparent}
-.tabs::-webkit-scrollbar{height:4px}.tabs::-webkit-scrollbar-track{background:transparent}.tabs::-webkit-scrollbar-thumb{background:#1e3a52;border-radius:2px}
+body{font-family:"Plus Jakarta Sans",-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;font-size:14.5px;letter-spacing:.005em;
+  font-feature-settings:"tnum" 1,"lnum" 1;color:var(--ink);-webkit-font-smoothing:antialiased}
+b,strong,h1,h2,h3,h4{font-weight:600}
+h1,h2,h3{letter-spacing:-.01em}
+.sv,.sub{color:var(--mute)}
+
+/* ---- sidebar layout (desktop and iPad landscape) ---- */
+#lux-side{display:none}
+@media (min-width:1000px){
+  #lux-side{display:flex;flex-direction:column;position:fixed;left:0;top:0;bottom:0;width:236px;z-index:40;background:var(--side);border-right:1px solid #1c263b;padding:22px 14px 18px}
+  body.lux .app{padding-left:236px}
+  body.lux .player{left:236px!important}
+  body.lux main > .tabs{display:none!important}
+  body.lux #lux-brand0{display:none}
+}
+#lux-side .lb{padding:0 10px 22px;border-bottom:1px solid #1c263b;margin-bottom:14px}
+#lux-side .lb b{display:block;font-size:17px;font-weight:700;letter-spacing:.01em;color:var(--ink)}
+#lux-side .lb span{display:block;margin-top:5px;font-size:10.5px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--gold)}
+#lux-side .lb small{display:block;margin-top:8px;font-size:11.5px;color:var(--dim)}
+#lux-side nav{display:flex;flex-direction:column;gap:2px;overflow:auto}
+#lux-side .grp{margin:16px 10px 6px;font-size:10.5px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:#5f6b80}
+#lux-side nav button,#lux-side nav a{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:11px;width:100%;padding:9px 12px;border-radius:8px;font-size:14px;font-weight:500;color:#c3cad6;cursor:pointer;text-decoration:none}
+#lux-side nav button:hover,#lux-side nav a:hover{background:#121a2b;color:var(--ink)}
+#lux-side nav button.on{background:linear-gradient(90deg,rgba(201,168,92,.16),rgba(201,168,92,.04));color:var(--gold2);box-shadow:inset 2px 0 0 var(--gold)}
+#lux-side nav .ic{width:18px;height:18px;flex:none;opacity:.85}
+#lux-side nav .ct{margin-left:auto;font-size:11px;color:var(--dim);font-weight:500}
+#lux-side .foot{margin-top:auto;padding:14px 10px 0;border-top:1px solid #1c263b;font-size:11.5px;color:var(--dim);line-height:1.5}
+#lux-side .foot button{all:unset;cursor:pointer;display:block;width:100%;box-sizing:border-box;margin-top:8px;padding:9px 12px;border:1px solid #2a3550;border-radius:8px;color:var(--gold2);font-weight:600;font-size:12.5px;text-align:center}
+#lux-side .foot button:hover{background:#121a2b}
+
+/* ---- top bar ---- */
+header{background:rgba(12,18,32,.92)!important;border-bottom:1px solid var(--line)!important;padding:12px 24px!important;gap:10px!important}
+header .pill{border-radius:999px!important;padding:6px 12px!important;font-size:12px!important;font-weight:600;letter-spacing:.02em;background:var(--card)!important;border:1px solid var(--line)!important}
+header .ghost,header .btnlink{border-radius:8px!important}
+.seg{border-radius:9px!important;overflow:hidden}
+
+/* ---- cards and tiles ---- */
+main{padding:22px 28px 150px!important;max-width:1480px!important}
+.card,.tile,.netcard{background:var(--card)!important;border:1px solid var(--line)!important;border-radius:12px!important;box-shadow:0 1px 0 rgba(255,255,255,.02) inset,0 8px 24px rgba(0,0,0,.18)!important}
+.tile b,.tile .big{font-weight:600!important;letter-spacing:-.01em}
+.tiles .tile .sv,.tile .sub{font-size:11px!important;letter-spacing:.12em;text-transform:uppercase;font-weight:600;color:var(--dim)!important}
+.band{background:var(--card)!important;border:1px solid var(--line)!important;border-radius:999px!important}
+
+/* ---- buttons, chips, inputs ---- */
+button,.btnlink{border-radius:8px}
+button:hover{background:#1c2740!important;border-color:#33425f!important}
+button.pri,.play{background:var(--acc)!important;border-color:var(--acc)!important;color:#06160d!important}
+.chip{border-radius:999px!important;border-color:var(--line)!important;font-weight:500}
+.chip.on{background:var(--gold)!important;border-color:var(--gold)!important;color:#1a1408!important;font-weight:600}
+input,select,textarea{background:#0f1626!important;border:1px solid var(--line)!important;border-radius:8px!important;color:var(--ink)!important;font-family:inherit!important}
+input:focus,select:focus{outline:none;border-color:var(--gold)!important;box-shadow:0 0 0 3px rgba(201,168,92,.18)}
+.tag{border-radius:999px!important;font-weight:600}
+
+/* ---- tables and lists ---- */
+table{border-collapse:separate;border-spacing:0}
+th{font-size:11px!important;letter-spacing:.12em;text-transform:uppercase;font-weight:600;color:var(--dim)!important;border-bottom:1px solid var(--line)!important}
+td{border-bottom:1px solid rgba(37,49,74,.6)!important}
+tr:hover td{background:rgba(201,168,92,.04)}
+
+/* ---- the player bar ---- */
+.player{background:rgba(10,15,27,.96)!important;border-top:1px solid var(--line)!important;box-shadow:0 -10px 30px rgba(0,0,0,.3)}
+.player .freq{font-weight:700;letter-spacing:-.01em;color:var(--ink)}
+.player .name{color:var(--gold2)}
+
+/* ---- tabs row (phones and narrow windows keep it) ---- */
+.tabs{border-bottom:1px solid var(--line)!important;scrollbar-width:thin;scrollbar-color:#2a3550 transparent}
+.tabs::-webkit-scrollbar{height:4px}.tabs::-webkit-scrollbar-thumb{background:#2a3550;border-radius:2px}
+.tabs button{font-weight:600!important}
+.tabs button.on{color:var(--gold2)!important;background:transparent!important;box-shadow:inset 0 -2px 0 var(--gold)!important}
+::selection{background:rgba(201,168,92,.35)}
+/* tile labels wrap instead of cutting off */
+.tiles .tile .sv,.tile .sub{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;line-height:1.35}
+.tiles{gap:12px!important}
+
+/* top bar on the sidebar layout: page title left, status and actions right */
+#lux-title{display:none}
+@media (min-width:1000px){
+  body.lux #lux-title{display:flex;flex-direction:column;margin-right:auto;line-height:1.15}
+  body.lux #lux-title b{font-size:20px;font-weight:700;letter-spacing:-.01em;color:var(--ink)}
+  body.lux #lux-title span{font-size:11px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--gold);margin-top:3px}
+  body.lux header #phone{display:none}
+  body.lux header{padding:14px 28px!important}
+}
+#lux-phone{font-size:11px;color:var(--dim);margin-bottom:8px;word-break:break-all}
+.seg button{border:0!important}
+.seg button.on{background:var(--gold)!important;color:#1a1408!important;font-weight:600}
+/* native controls (audio players, scrollbars, date pickers) in dark */
+:root{color-scheme:dark}
+/* the Map tab: stays under the player bar, and its tiles take the navy night look */
+#mapbox,#tab-map .leaflet-container{position:relative;z-index:0;isolation:isolate;border-radius:12px;border:1px solid var(--line)}
+#mapbox .leaflet-tile-pane{filter:invert(1) hue-rotate(185deg) brightness(.85) saturate(.55) contrast(.95)}
+.leaflet-control-zoom a{background:var(--card)!important;color:var(--ink)!important;border-color:var(--line)!important}
+.leaflet-control-attribution{background:rgba(12,18,32,.75)!important;color:var(--dim)!important}
+.leaflet-control-attribution a{color:var(--mute)!important}
+/* sidebar fits shorter screens (iPad landscape, laptops) without a scrollbar */
+#lux-side nav{scrollbar-width:none}#lux-side nav::-webkit-scrollbar{display:none}
+@media (max-height:900px){
+  #lux-side{padding:16px 12px 14px}
+  #lux-side .lb{padding-bottom:12px;margin-bottom:8px}#lux-side .lb small{display:none}
+  #lux-side nav button,#lux-side nav a{padding:7px 12px}
+  #lux-side .grp{margin:10px 10px 4px}
+  #lux-side .foot{padding-top:10px}#lux-side .foot > div{display:none}
+  #lux-side .foot button{margin-top:6px;padding:8px 10px}
+}
+/* the six tiles: one row that fills the width, labels on two lines instead of cut off */
+#tiles{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(128px,1fr))!important}
+#tiles .tile > span{white-space:normal!important;overflow:hidden!important;text-overflow:clip!important;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  font-size:10.5px!important;letter-spacing:.1em;text-transform:uppercase;font-weight:600;color:var(--dim)!important;line-height:1.35}
+#tiles .tile > b{font-size:22px!important}
 </style></head><body><div class="app">
 <div id="dbanner" style="display:none;background:#b33b3b;color:#fff;padding:10px 16px;font-weight:600;line-height:1.35"></div>
 <header>
@@ -1502,23 +1593,44 @@ try{(function(){var p=document.querySelector('.player'),bt=document.querySelecto
  paint();
 })();
 </script>
-<!-- (19 Dec 2026) added to the classic app at /ops only: the mattlock.ca/radio 2-hour scan button and a link to the city overview -->
+<!-- (19 Dec 2026) added to the classic app at /ops only: a sidebar for the same tabs (D-Tools style), the mattlock.ca/radio 2-hour scan button, a link to the city overview.
+     The sidebar only presses the page's own tab buttons, so everything behaves exactly as on http://localhost:8765. -->
 <script>
 (function(){
-  var CTL=location.protocol+'//'+location.hostname+':8766', S=null;
-  var b=document.createElement('button'); b.id='radiobtn'; b.className='ghost';
-  b.title='mattlock.ca/radio is fed only while you listen. Tap for a 2-hour scan that shares everything even when you are not listening.';
-  b.style.cssText='margin-left:8px;white-space:nowrap';
-  var o=document.createElement('a'); o.href='/overview'; o.className='ghost'; o.textContent='City overview'; o.style.cssText='margin-left:8px;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;padding:6px 12px;border:1px solid var(--line);border-radius:10px;color:var(--ink)';
-  function paint(){ if(!S){b.textContent='mattlock.ca/radio: feed off';return;}
-    var left=S.boost_until?Math.max(0,S.boost_until-Date.now()/1000):0;
-    b.textContent= left>0 ? ('2-hour scan: '+Math.round(left/60)+' min left (stop)') : (S.listening?'mattlock.ca/radio: live while listening':'mattlock.ca/radio: resting - start 2-hour scan'); }
-  /* same-origin door first (/api/radiofeed), the feed's own port second */
+  var ICON={freq:'M3 12h3l3-8 4 16 3-8h5',dir:'M4 5h16M4 12h16M4 19h10',nets:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',qso:'M5 4h14v12H8l-3 3z',
+    radio:'M4 9h16v11H4zM8 9l9-5M8 14h3',recs:'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3',digital:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+    map:'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14',air:'M2 13l20-6-6 7 2 6-4-4-5 3 1-5z',debug:'M12 8v5M12 16h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'};
+  function svg(k){return '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+(ICON[k]||ICON.dir)+'"/></svg>';}
+  var CTL=location.protocol+'//'+location.hostname+':8766', S=null, rb=null;
   function ask(q){ return fetch('/api/radiofeed'+(q?'?hours='+q:''),{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json();}).catch(function(){ return fetch(CTL+(q?'/boost?hours='+q:'/status'),{cache:'no-store'}).then(function(r){return r.json();}); }); }
+  function paint(){ if(!rb)return; if(!S){rb.textContent='mattlock.ca/radio · feed off';return;}
+    var left=S.boost_until?Math.max(0,S.boost_until-Date.now()/1000):0;
+    rb.textContent= left>0 ? ('2-hour scan · '+Math.round(left/60)+' min left · stop') : (S.listening?'mattlock.ca/radio · live while listening':'Start 2-hour scan'); }
   function status(){ ask('').then(function(j){S=j&&!j.error?j:null;paint();}).catch(function(){S=null;paint();}); }
-  b.onclick=function(){ var on=S&&S.boost_until>Date.now()/1000; ask(on?'0':'2').then(function(j){S=j;paint();}).catch(function(){alert('The mattlock.ca/radio feed is not running on this Mac.');}); };
-  function place(){ var st=document.getElementById('status'); var host=st&&st.parentElement; if(!host){setTimeout(place,500);return;} host.appendChild(b); host.appendChild(o); status(); setInterval(status,15000); }
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',place); else place();
+  function build(){
+    var tabs=document.querySelector('main > .tabs'); if(!tabs){setTimeout(build,400);return;}
+    document.body.classList.add('lux');
+    var side=document.createElement('aside'); side.id='lux-side';
+    var hdr=document.querySelector('header > div:first-child'); if(hdr)hdr.id='lux-brand0'; var sub=hdr?hdr.querySelector('.sub,.sv,small'):null;
+    side.innerHTML='<div class="lb"><b>SDR Scanner</b><span>Toronto Radio</span><small id="lux-sub"></small></div><nav id="lux-nav"><a href="/overview">'+svg('map').replace('M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14','M3 13h4v7H3zM10 9h4v11h-4zM17 4h4v16h-4z')+'<span>City overview</span></a><div class="grp">Listen</div></nav><div class="foot"><div>Live on mattlock.ca/radio while you listen.</div><button id="lux-radio"></button></div>';
+    document.body.appendChild(side);
+    var nav=side.querySelector('#lux-nav'), order=['freq','dir','digital','air','map','nets','qso','radio','recs','debug'], groups={freq:'Listen',air:'Air & map',nets:'Amateur',recs:'Records'};
+    var btns={}; tabs.querySelectorAll('button[data-t]').forEach(function(b){btns[b.dataset.t]=b;});
+    order.concat(Object.keys(btns).filter(function(k){return order.indexOf(k)<0;})).forEach(function(k){ var b=btns[k]; if(!b)return;
+      if(groups[k]&&k!=='freq'){var g=document.createElement('div');g.className='grp';g.textContent=groups[k];nav.appendChild(g);}
+      var n=document.createElement('button'); n.dataset.t=k; var label=b.childNodes[0]?b.childNodes[0].textContent.trim():b.textContent.trim(); var cnt=b.querySelector('.tag');
+      n.innerHTML=svg(k)+'<span>'+label+'</span>'+(cnt?'<span class="ct" data-ct="'+k+'">'+cnt.textContent+'</span>':''); n.onclick=function(){b.click();window.scrollTo({top:0,behavior:'smooth'});}; nav.appendChild(n); });
+    var sync=function(){ nav.querySelectorAll('button[data-t]').forEach(function(n){ var b=btns[n.dataset.t]; n.classList.toggle('on',!!(b&&b.classList.contains('on'))); var c=b&&b.querySelector('.tag'), s=n.querySelector('.ct'); if(c&&s)s.textContent=c.textContent; });
+      var src=document.getElementById('lux-brand0'); var t=src?src.textContent.replace('SDR Scanner','').trim():''; var ls=document.getElementById('lux-sub'); if(ls)ls.textContent=t; };
+    /* page title in the top bar, as in D-Tools: the section you are on */
+    var hd=document.querySelector('header'), pt=document.createElement('div'); pt.id='lux-title'; hd.insertBefore(pt, hd.firstChild);
+    var ph=document.getElementById('phone'); if(ph){ var f=side.querySelector('.foot'); var d=document.createElement('div'); d.id='lux-phone'; f.insertBefore(d, f.firstChild); setInterval(function(){d.textContent=ph.textContent;},3000); d.textContent=ph.textContent; }
+    var _sync=sync; sync=function(){ _sync(); var on=tabs.querySelector('button.on'); pt.innerHTML='<b>'+(on?(on.childNodes[0]?on.childNodes[0].textContent.trim():on.textContent.trim()):'')+'</b><span>Toronto · live</span>'; };
+    new MutationObserver(function(){sync();}).observe(tabs,{subtree:true,attributes:true,childList:true,characterData:true}); setInterval(function(){sync();},5000); sync();
+    rb=side.querySelector('#lux-radio'); rb.onclick=function(){ var on=S&&S.boost_until>Date.now()/1000; ask(on?'0':'2').then(function(j){S=j;paint();}).catch(function(){alert('The mattlock.ca/radio feed is not running on this Mac.');}); };
+    status(); setInterval(status,15000);
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',build); else build();
 })();
 </script>
 </body></html>
