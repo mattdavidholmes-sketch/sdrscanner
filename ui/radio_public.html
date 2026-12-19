@@ -227,7 +227,7 @@ pre.log{margin:0;padding:12px;font-family:var(--fig);font-size:11px;color:var(--
         <div class="now" id="now"></div>
       </div>
       <div class="panel grow" id="p-fire">
-        <div class="ph"><span class="n">02</span> Priority · Fire / EMS <span class="r" id="ferate"></span></div>
+        <div class="ph"><span class="n">02</span> Digital · city systems <span class="r" id="ferate"></span></div>
         <div class="pb" id="fire"></div>
       </div>
     </div>
@@ -238,8 +238,8 @@ pre.log{margin:0;padding:12px;font-family:var(--fig);font-size:11px;color:var(--
         <div class="hud" id="hud"></div>
       </div>
       <div class="panel grow" id="p-calls">
-        <div class="ph"><span class="n">04</span> Intercept stream · decoded calls <span class="r"><span id="callrate"></span> <button class="tag" id="enctog" style="margin-left:6px;cursor:pointer">SHOW ENCRYPTED</button></span></div>
-        <div class="pb" id="calls"></div>
+        <div class="ph"><span class="n">04</span> Ham radio · Toronto repeaters &amp; nets <span class="r" id="hamcount"></span></div>
+        <div class="pb" id="ham"></div>
       </div>
     </div>
     <div class="col right">
@@ -262,7 +262,7 @@ pre.log{margin:0;padding:12px;font-family:var(--fig);font-size:11px;color:var(--
 
   <!-- ===== ACTIVITY ===== -->
   <section class="view list-view" id="v-act">
-    <div class="toolbar"><span class="pill">Recordings, decoded calls and siren alerts in one timeline, newest first</span></div>
+    <div class="toolbar"><span class="pill">Everything heard in the last 24 hours - voice on any channel, transcripts, ham repeaters and digital systems (Fire / EMS left out) - newest first</span></div>
     <div class="panel"><div class="ph"><span class="n">AC</span> Activity timeline <span class="r" id="account"></span></div><div class="pb" id="actlist"></div></div>
   </section>
 
@@ -365,7 +365,7 @@ function pills(){
     `<span class="cell"><small><i class="dot ${ed}"></i>LISTENING</small><b>${esc(eng)}</b></span>`,
     `<span class="cell"><small><i class="dot ${sweep?'c':''}"></i>SCAN</small><b>${sweep?'running':(analog||(sd&&sd.alive)?'paused':'resumes')}</b></span>`,
     `<span class="cell"><small><i class="dot a"></i>AIRCRAFT</small><b>${air.n_air??'–'}</b></span>`,
-    `<span class="cell"><small><i class="dot ${fireActive()?'r':''}"></i>FIRE/EMS</small><b>${fireActive()?'ACTIVE':'quiet'}</b></span>`
+    `<span class="cell"><small><i class="dot ${hamToday()?'g':''}"></i>REPEATERS</small><b>${hamToday()} active today</b></span>`
   ].join('');
 }
 function now(){
@@ -392,13 +392,20 @@ function now(){
   $('#now').innerHTML=h;
 }
 function fireTGs(){return (D.tgs||[]).filter(t=>t.group==='Fire'||t.group==='Paramedics');}
-function fireActive(){const n=Date.now()/1000;return fireTGs().some(t=>{const v=parseDay(t.last);return v&&n-v<180;});}
+function fireActive(){return false;}   // (19 Dec 2026) Fire/EMS no longer drives anything on this page
+/* (19 Dec 2026) Matt: no Toronto Fire / EMS digital activity on this page - every other decoded system is welcome (Metrolinx, SNOWTO roads, city services, GO rail NXDN, DMR) */
+const FIRE_RE=/\b(TFS|EMS|Fire|Paramedic|Medic|Ambulance)\b/i;
+function isFireCall(c){const l=(c.label||c.to||'')+' '+(c.sys||'');if(FIRE_RE.test(l))return true;return fireTGs().some(t=>String(t.id)===String(c.to)||t.name===c.label);}
+function otherTGs(){return (D.tgs||[]).filter(t=>!['Fire','Paramedics','Police'].includes(t.group)&&!FIRE_RE.test(t.name||''));}
+function otherCalls(){return (D.calls||[]).filter(c=>!/data/i.test(c.ev||'')&&!c.enc&&!isFireCall(c));}
 function fire(){
-  const n=Date.now()/1000;const rows=fireTGs().map(t=>({...t,ts:parseDay(t.last)})).filter(t=>t.ts&&n-t.ts<6*3600).sort((a,b)=>b.ts-a.ts).slice(0,40);
-  $('#ferate').textContent=rows.length?rows.length+' talkgroups · 6 h':'';
-  $('#fire').innerHTML=rows.length?rows.map(t=>{const hot=n-t.ts<120;const s=(t.strip||[]).map(v=>`<i class="${v?'on':''}" style="height:${v?Math.min(14,4+v*3):3}px"></i>`).join('');
-    return `<div class="row fire ${hot?'hot':''}"><span class="tag ${t.group==='Fire'?'r':'a'}">${t.group==='Fire'?'FIRE':'EMS'}</span><div class="m"><b>${esc(t.name)}</b><span>TG ${esc(t.id)} · ${t.calls} calls · ${Math.round(t.secs)} s talk</span></div><div style="text-align:right"><div class="t">${ago(n-t.ts)} ago</div><span class="spark">${s}</span></div></div>`;}).join('')
-    :'<div class="empty">No Fire or EMS traffic decoded in the last 6 hours. Start Fire + EMS in SDRTrunk to fill this.</div>';
+  const n=Date.now()/1000;const rows=otherTGs().map(t=>({...t,ts:parseDay(t.last)})).filter(t=>t.ts&&n-t.ts<24*3600).sort((a,b)=>b.ts-a.ts).slice(0,40);
+  const cs=otherCalls().slice(0,30);
+  $('#ferate').textContent=rows.length?rows.length+' talkgroups · 24 h':'';
+  let h=rows.map(t=>{const hot=n-t.ts<120;const s=(t.strip||[]).map(v=>`<i class="${v?'on':''}" style="height:${v?Math.min(14,4+v*3):3}px"></i>`).join('');
+    return `<div class="row ${hot?'hot':''}"><span class="tag c">${esc((t.group||'DIGITAL').toUpperCase().slice(0,10))}</span><div class="m"><b>${esc(t.name)}</b><span>TG ${esc(t.id)} · ${t.calls} calls · ${Math.round(t.secs)} s talk</span></div><div style="text-align:right"><div class="t">${ago(n-t.ts)} ago</div><span class="spark">${s}</span></div></div>`;}).join('');
+  if(!rows.length&&cs.length)h=cs.map(c=>`<div class="row"><span class="t">${esc(c.t)}</span><div class="m"><b>${esc(c.label||c.to||'—')}</b><span>${esc(c.sys||'')} · unit ${esc(c.from||'?')}</span></div><span class="tag c">${c.dur?Math.round(c.dur/1000)+'s':'—'}</span></div>`).join('');
+  $('#fire').innerHTML=h||'<div class="empty">No other digital traffic decoded in the last 24 hours. Metrolinx, SNOWTO roads, city services and GO rail show here whenever SDRTrunk runs those systems.</div>';
 }
 function calls(){
   const n=Date.now()/1000;const all=(D.calls||[]).filter(c=>!/data/i.test(c.ev||''));const cs=all.filter(c=>showEnc||!c.enc).slice(0,80);
@@ -408,6 +415,26 @@ function calls(){
     :`<div class="empty">${all.length?'Only encrypted traffic right now (police). Fire and EMS calls show here as they happen.':'No decoded calls yet. Digital calls appear here while SDRTrunk runs.'}</div>`;
 }
 document.addEventListener('click',e=>{if(e.target.id==='enctog'){showEnc=!showEnc;calls();}});
+/* Ham radio: nets on now / next, then every Toronto repeater and simplex channel, newest voice first, with what was said */
+function hamToday(){const n=Date.now()/1000;return ((D.st||{}).hits||[]).filter(h=>(h.cat==='Ham repeater'||h.cat==='Ham')&&h.voice_ts&&n-h.voice_ts<86400).length;}
+function ham(){
+  const el=$('#ham');if(!el)return;const n=Date.now()/1000;
+  const hits=((D.st||{}).hits||[]).filter(h=>h.cat==='Ham repeater'||h.cat==='Ham');
+  const recs=D.recs||[];const said=m=>{const r=recs.find(r=>Math.abs(+r.mhz-m)<0.003&&r.text);return r?String(r.text).replace(/^\(unsure\)\s*/,''):'';};
+  const ts=h=>h.voice_ts||0;
+  const list=hits.slice().sort((a,b)=>ts(b)-ts(a)||(b.heard_ts||0)-(a.heard_ts||0)).slice(0,40);
+  const today=hits.filter(h=>h.voice_ts&&n-h.voice_ts<86400).length;
+  $('#hamcount').textContent=today?today+' active today':'';
+  const nets=D.nets||{};const nowN=(nets.now||[]);const nextN=(nets.next||[]).slice(0,2);
+  const netRow=(x,on)=>`<div class="row ${on?'hot':''}"><button class="play" data-act="tune" data-mhz="${x.mhz}" data-mode="nfm" data-name="${esc(x.rpt||x.name)}" title="Listen">${PLAY}</button><div class="m"><b>${esc(x.name)}${on?' · ON NOW':''}</b><span>${esc(x.rpt||'')} · ${(+x.mhz).toFixed(4)}${x.tone?' · tone '+esc(x.tone):''} · ${esc(x.club_name||'')}</span></div><span class="t">${on?'live':esc(x.day+' '+x.time)}</span></div>`;
+  let h='';
+  if(nowN.length||nextN.length)h+='<div class="dsec" style="padding-top:10px">Nets</div>'+nowN.map(x=>netRow(x,true)).join('')+nextN.map(x=>netRow(x,false)).join('');
+  h+='<div class="dsec" style="padding-top:10px">Repeaters &amp; simplex <small>newest voice first</small></div>';
+  h+=list.length?list.map(r=>{const v=ts(r);const hot=v&&n-v<120;const w=said(r.mhz);
+    return `<div class="row ${hot?'hot':''}"><button class="play" data-act="tune" data-mhz="${r.mhz}" data-mode="nfm" data-name="${esc(r.name)}" title="Listen">${PLAY}</button><div class="m"><b>${esc(r.name)} · ${(+r.mhz).toFixed(4)}</b><span>${esc(r.service||r.cat)}${r.tone?' · '+esc(String(r.tone).replace(/\s*\(\d+s\)/,'')):''}</span>${w?`<div class="txt">“${esc(w)}”</div>`:''}</div><span class="t">${v?ago(n-v)+' ago':'—'}</span></div>`;}).join('')
+    :'<div class="empty">No repeater activity logged yet. The sweep fills this as it hears the 2 m and 70 cm repeaters.</div>';
+  el.innerHTML=h;
+}
 function onair(){
   const n=Date.now()/1000;const hits=((D.st||{}).hits||[]).filter(h=>h.cat!=='Digital'&&h.voice_ts&&n-h.voice_ts<1800).sort((a,b)=>b.voice_ts-a.voice_ts).slice(0,40);
   $('#aircount').textContent=hits.length+' channels';
@@ -537,12 +564,14 @@ document.addEventListener('click',e=>{if(e.target.closest('summary [data-act]'))
 function act(){
   const items=[];
   (D.recs||[]).forEach(r=>items.push({ts:parseDay(r.time),k:'rec',r}));
-  (D.calls||[]).filter(c=>!c.enc&&!/data/i.test(c.ev||'')).forEach(c=>items.push({ts:parseDay((c.day||'')+c.t)||hhmmss(c.t),k:'call',c}));
+  otherCalls().forEach(c=>items.push({ts:parseDay((c.day||'')+c.t)||hhmmss(c.t),k:'call',c}));
+  {const n=Date.now()/1000;((D.st||{}).hits||[]).filter(h=>h.cat!=='Digital'&&h.voice_ts&&n-h.voice_ts<86400).forEach(h=>items.push({ts:h.voice_ts,k:'heard',h}));}
   ((D.mapd||{}).sirens||[]).forEach(s=>{const t=Date.parse(String(s).slice(0,19).replace(' ','T'));items.push({ts:isNaN(t)?null:t/1000,k:'siren',s});});
   items.sort((a,b)=>(b.ts||0)-(a.ts||0));
   $('#account').textContent=items.length+' events';
   $('#actlist').innerHTML=items.slice(0,250).map(i=>{const tt=i.ts?new Date(i.ts*1000).toLocaleString('en-CA',{month:'short',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'';
     if(i.k==='rec')return `<div class="row"><button class="play" data-act="clip" data-file="${esc(i.r.file)}">${PLAY}</button><div class="m"><b>${esc(i.r.name)} · ${esc(i.r.mhz)}</b><div class="txt">${i.r.text?'“'+esc(String(i.r.text).replace(/^\(unsure\)\s*/,''))+'”':'<span style="color:var(--faint)">no speech made out</span>'}</div></div><span class="t">${tt}</span></div>`;
+    if(i.k==='heard')return `<div class="row"><button class="play" data-act="tune" data-mhz="${i.h.mhz}" data-mode="${modeOf(i.h.mode)}" data-name="${esc(i.h.name)}">${PLAY}</button><div class="m"><b>${esc(i.h.name)} · ${(+i.h.mhz).toFixed(4)}</b><span>voice heard · ${esc(i.h.cat||'')}${i.h.tone?' · '+esc(String(i.h.tone).replace(/\s*\(\d+s\)/,'')):''}</span></div><span class="t">${tt}</span></div>`;
     if(i.k==='call')return `<div class="row"><span class="tag c">CALL</span><div class="m"><b>${esc(i.c.label||i.c.to)}</b><span>unit ${esc(i.c.from||'?')} · ${i.c.dur?Math.round(i.c.dur/1000)+' s':''}</span></div><span class="t">${tt}</span></div>`;
     return `<div class="row fire"><span class="tag r">SIREN</span><div class="m"><b>${esc(String(i.s).slice(20))}</b></div><span class="t">${tt}</span></div>`;}).join('')||'<div class="empty">Nothing yet.</div>';
 }
@@ -555,7 +584,7 @@ function sys(){
 
 function render(){
   pills();
-  if(view==='ops'){now();fire();calls();onair();trans();drawMap();}
+  if(view==='ops'){now();fire();ham();onair();trans();drawMap();}
   else if(view==='chan')chan();
   else if(view==='act')act();
   else if(view==='sys')sys();
@@ -589,7 +618,7 @@ else{setInterval(poll.fast,1500);setInterval(poll.mid,5000);setInterval(poll.slo
 function feedAge(){const sn=SNAP.live;const el=$('#feedage');if(!el)return;if(!sn||!sn.at){el.innerHTML='<small><i class="dot"></i>FEED</small><b>connecting…</b>';return;}
   if(sn.idle){el.innerHTML='<small><i class="dot"></i>FEED</small><b>resting · not listening since '+new Date(sn.at*1000).toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit',hour12:false})+'</b>';return;}
   const age=Math.max(0,Math.round(Date.now()/1000-sn.at));const off=age>90;el.innerHTML=`<small><i class="dot ${off?'r':'g'}"></i>FEED</small><b>${off?'offline since '+new Date(sn.at*1000).toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit',hour12:false}):'live · '+age+' s'}</b>`;}
-setInterval(()=>{if(view==='ops'){now();calls();fire();onair();}},1000);
+setInterval(()=>{if(view==='ops'){now();ham();fire();onair();}},1000);
 </script>
 </body>
 </html>
