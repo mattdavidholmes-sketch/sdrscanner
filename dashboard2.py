@@ -1121,9 +1121,33 @@ def _sdrt_start(target):
     v1.say(f"SDRTrunk starting: {name}")
     try: icecast_ensure()
     except Exception as e: v1.say(f"icecast: {e}")
+    sdrt_stereo_prefs()
     SDRT["proc"] = subprocess.Popen([binp], cwd=os.path.dirname(binp), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     SDRT.update({"target": target, "name": name, "started": time.time(), "note": "starting SDRTrunk (a few seconds)"})
     return {"ok": True, "name": name, "playlist": dest}
+def sdrt_stereo_prefs():
+    """(19 Dec 2026) Every SDRTrunk start: two audio channels, so two calls at once play one on the left and one on the right (Matt: "I used to
+    hear multiple channels on both left and right"). The nightly keeps this as audio.playback.channel.count (it had become 1) next to the
+    STEREO mixer setting. SDRTrunk's own playback setting only - the Mac's sound output is never touched."""
+    if sys.platform != "darwin": return
+    try:
+        tmp = os.path.join(HERE, "_state", "sdrt_prefs.plist"); os.makedirs(os.path.dirname(tmp), exist_ok=True)
+        if subprocess.call(["defaults", "export", "io.github.dsheirer", tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) != 0: return
+        pb, base = "/usr/libexec/PlistBuddy", ":/io/github/dsheirer/:preference/:playback/:"
+        cur = subprocess.run([pb, "-c", f"Print {base}audio.playback.channel.count", tmp], capture_output=True, text=True).stdout.strip()
+        mix = subprocess.run([pb, "-c", f"Print {base}audio.playback.mixer.channel.configuration", tmp], capture_output=True, text=True).stdout.strip()
+        changed = False
+        if cur != "2":
+            if subprocess.call([pb, "-c", f"Set {base}audio.playback.channel.count 2", tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) != 0:
+                subprocess.call([pb, "-c", f"Add {base}audio.playback.channel.count string 2", tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            changed = True
+        if mix.endswith("- MONO"):
+            subprocess.call([pb, "-c", f"Set {base}audio.playback.mixer.channel.configuration {mix[:-4]}STEREO", tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); changed = True
+        if changed:
+            subprocess.call(["defaults", "import", "io.github.dsheirer", tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            v1.say("SDRTrunk audio: two channels (left + right) for simultaneous calls")
+    except Exception as e:
+        v1.say(f"SDRTrunk stereo setting: {e}")
 # ---- (v138) DMR scan: every conventional DMR channel, packed into the fewest 2.2 MHz windows the dongle can decode at once, and
 # SDRTrunk walked through those windows like a scanner bank - each window for `step` seconds, extended while a call is in progress.
 # One button instead of "single channels, one at a time". The sweep gets the dongle back when the scan is stopped.
