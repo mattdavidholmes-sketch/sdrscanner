@@ -97,6 +97,7 @@ a{color:var(--blue)}
 .mem{width:100%;border-collapse:collapse}
 .mem th{position:sticky;top:0;background:var(--body2);text-align:left;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--label);padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap}
 .mem td{padding:9px 10px;border-bottom:1px solid #22262c;vertical-align:middle}
+.mem .pl{width:44px;padding-right:0}
 .mem tr.r{cursor:pointer}
 .mem tr.r:hover td{background:#23272e}
 .mem tr.playing td{background:rgba(255,176,0,.08)}
@@ -164,9 +165,10 @@ details.dg .freqs{padding:0 0 6px 46px;background:#1a1d22}details.dg .freqs .row
   .bands .key{flex:1 1 30%;padding:7px 6px;font-size:10px}.bands .key b{display:none}
   .mem .nm b,.mem .nm span{max-width:46vw}
   .mem .md,.mem .n,.mem .sig{display:none}
+  .mem .pl{width:40px;padding-left:4px}
   .mem .f{font-size:15px}
-  .mem{table-layout:fixed}.mem th.hd,.mem td.hd{width:92px}.mem .hd .tag{display:none}.mem td,.mem th{padding:8px 6px}.mem .nm b,.mem .nm span{max-width:none}
-  .mem th[data-k=mhz],.mem td.f{width:86px}
+  .mem{table-layout:fixed}.mem th.hd,.mem td.hd{width:64px;font-size:11px}.mem .hd .tag{display:none}.mem td,.mem th{padding:8px 4px}.mem .nm b,.mem .nm span{max-width:none}
+  .mem th[data-k=mhz],.mem td.f{width:76px}.mem .f{font-size:14px}.mem .pl{width:38px}
   .pb{max-height:none}
   .ph input{width:100%}
   .ph{flex-wrap:wrap}
@@ -221,7 +223,7 @@ details.dg .freqs{padding:0 0 6px 46px;background:#1a1d22}details.dg .freqs .row
 <div class="main">
   <section class="panel">
     <div class="ph">Memory channels <span class="r"><input id="q" placeholder="Search frequency, name, service…"></span></div>
-    <div class="pb"><table class="mem"><thead><tr><th class="n">CH</th><th data-k="mhz">MHz</th><th>Name</th><th class="md">Mode</th><th class="sig">Sig</th><th class="hd" data-k="heard">Last heard</th></tr></thead><tbody id="mem"></tbody></table><button class="more" id="more" style="display:none">Show more</button></div>
+    <div class="pb"><table class="mem"><thead><tr><th class="pl"></th><th class="n">CH</th><th data-k="mhz">MHz</th><th>Name</th><th class="md">Mode</th><th class="sig">Sig</th><th class="hd" data-k="heard">Last heard</th></tr></thead><tbody id="mem"></tbody></table><button class="more" id="more" style="display:none">Show more</button></div>
   </section>
 
   <section class="panel side">
@@ -307,8 +309,8 @@ function paintNow(){
     const c=(sd.calls||[])[0];$('#l-stat').textContent=c?('last call · '+(c.label||c.to||'')+' · '+(c.t||'')):('decoding · '+ago(sd.secs)+' on');}
   else{$('#l-freq').textContent='---.----';$('#l-name').textContent='Nothing playing';smeter(0);$('#l-ch').textContent='MEM —';$('#l-mode').textContent=mode.toUpperCase().replace('FM','NFM').replace('WNFM','WFM');if(!/tuning|error|timed/.test($('#l-stat').textContent))$('#l-stat').textContent=st.running&&!st.paused?'scanning '+(st.folder||''):'idle';}
   $$('tr.r').forEach(tr=>tr.classList.toggle('playing',!!analog&&Math.abs(+tr.dataset.mhz-analog)<0.0026));
-  $$('.play[data-mhz]').forEach(b=>b.classList.toggle('on',!!analog&&Math.abs(+b.dataset.mhz-analog)<0.0026));
-  $$('.play[data-target]').forEach(b=>b.classList.toggle('on',!!sd.alive&&sd.target===b.dataset.target));
+  $$('.play[data-mhz]').forEach(b=>{const on=!!analog&&Math.abs(+b.dataset.mhz-analog)<0.0026;b.classList.toggle('on',on);b.textContent=on?'■':'▶';b.title=on?'Stop':'Listen';});
+  $$('.play[data-target]').forEach(b=>{const on=!!sd.alive&&sd.target===b.dataset.target;b.classList.toggle('on',on);b.textContent=on?'■':'▶';});
 }
 function tick(){const d=new Date();$('#l-clk').textContent=d.toLocaleTimeString('en-CA',{hour12:false})+' · '+d.toISOString().slice(11,16)+'Z';}
 setInterval(tick,1000);tick();
@@ -322,7 +324,7 @@ function mem(){
   rows.sort(sortK==='mhz'?(a,b)=>a.mhz-b.mhz:(a,b)=>(b.heard_sort||0)-(a.heard_sort||0));
   const shown=rows.slice(0,cap);
   $('#mem').innerHTML=shown.map((h,i)=>{const v=h.voice_ts||0,hot=v&&n-v<300;const sig=Math.max(0,Math.min(5,Math.round((h.snr||0)/8)));const dig=h.ver==='DIGITAL';
-    return `<tr class="r" data-mhz="${h.mhz}" data-mode="${dig?'digital':modeOf(h)}" data-name="${esc(h.name)}" data-target="${esc(h.target||'')}"><td class="n">${String(i+1).padStart(3,'0')}</td><td class="f">${fmt(h.mhz)}</td><td class="nm"><b>${esc(h.name)}</b><span>${esc(h.service||h.cat||'')}${h.tone?' · '+esc(String(h.tone).replace(/\s*\(\d+s\)/,'')):''}</span></td><td class="md">${dig?'<span class="tag d">'+esc(h.mode)+'</span>':esc((h.mode||'NFM').toUpperCase())}</td><td class="sig"><div class="bar">${Array.from({length:5},(_,k)=>`<i class="${k<sig?'on':''}"></i>`).join('')}</div></td><td class="hd ${hot?'hot':''}">${v?'<b>'+ago(n-v)+' ago</b>':(h.heard_ts?ago(n-h.heard_ts)+' ago':'—')}${h.ver==='VOICE'||h.ver==='KNOWN'?' <span class="tag v">VOICE</span>':''}</td></tr>`;}).join('')||'<tr><td colspan="6" class="empty">No channels match.</td></tr>';
+    return `<tr class="r" data-mhz="${h.mhz}" data-mode="${dig?'digital':modeOf(h)}" data-name="${esc(h.name)}" data-target="${esc(h.target||'')}"><td class="pl"><button class="play" data-mhz="${h.mhz}" title="Listen">▶</button></td><td class="n">${String(i+1).padStart(3,'0')}</td><td class="f">${fmt(h.mhz)}</td><td class="nm"><b>${esc(h.name)}</b><span>${esc(h.service||h.cat||'')}${h.tone?' · '+esc(String(h.tone).replace(/\s*\(\d+s\)/,'')):''}</span></td><td class="md">${dig?'<span class="tag d">'+esc(h.mode)+'</span>':esc((h.mode||'NFM').toUpperCase())}</td><td class="sig"><div class="bar">${Array.from({length:5},(_,k)=>`<i class="${k<sig?'on':''}"></i>`).join('')}</div></td><td class="hd ${hot?'hot':''}">${v?'<b>'+ago(n-v)+' ago</b>':(h.heard_ts?ago(n-h.heard_ts)+' ago':'—')}${h.ver==='VOICE'||h.ver==='KNOWN'?' <span class="tag v">VOICE</span>':''}</td></tr>`;}).join('')||'<tr><td colspan="6" class="empty">No channels match.</td></tr>';
   $('#more').style.display=rows.length>cap?'':'none';$('#more').textContent='Show more ('+(rows.length-cap)+' more)';
   paintNow();
 }
@@ -330,7 +332,7 @@ $('#more').onclick=()=>{cap+=60;mem();};
 $('#q').oninput=e=>{q=e.target.value.trim().toLowerCase();cap=60;mem();};
 $$('th[data-k]').forEach(th=>th.onclick=()=>{sortK=th.dataset.k;mem();});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-band]');if(!b)return;band=b.dataset.band;localStorage.setItem('ham.band',band);cap=60;bands();mem();});
-document.addEventListener('click',e=>{const tr=e.target.closest('tr.r');if(!tr)return;if(tr.dataset.mode==='digital'){if(tr.dataset.target)P.digital(tr.dataset.target,tr.dataset.name);else{setSide('dig');toast('Digital channel: pick its system in the Digital panel');}return;}P.play(tr.dataset.mhz,tr.dataset.mode,tr.dataset.name);});
+document.addEventListener('click',e=>{const tr=e.target.closest('tr.r');if(!tr)return;const pb=e.target.closest('button.play');if(pb&&pb.classList.contains('on')){P.stop();return;}if(tr.dataset.mode==='digital'){if(tr.dataset.target)P.digital(tr.dataset.target,tr.dataset.name);else{setSide('dig');toast('Digital channel: pick its system in the Digital panel');}return;}P.play(tr.dataset.mhz,tr.dataset.mode,tr.dataset.name);});
 
 /* ---------- controls ---------- */
 function paintCtl(){$$('[data-act=mode]').forEach(b=>b.classList.toggle('on',b.dataset.m===mode));$('#sqauto').classList.toggle('on',sqAuto);$('#sqv').textContent=sqAuto?'auto':$('#sq').value;$('#outlab').textContent=out==='mac'&&onMac?'Mac':'this device';$('#volv').textContent=$('#vol').value;}
@@ -343,9 +345,9 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
   else if(a==='monitor'){P.play(0.1,'monitor','Monitor · all banks','&cat=All');}
   else if(a==='out'){out=out==='mac'?'device':'mac';if(!onMac)out='device';localStorage.setItem('ham.out',out);paintCtl();paintNow();toast(out==='mac'?'Sound from the Mac':'Sound in this browser');}
   else if(a==='dig'){setSide('dig');}
-  else if(a==='sdrt'){e.preventDefault();P.digital(b.dataset.target,b.dataset.name);}
+  else if(a==='sdrt'){e.preventDefault();if(b.classList.contains('on'))P.stop();else P.digital(b.dataset.target,b.dataset.name);}
   else if(a==='clip'){e.preventDefault();playClip(b.dataset.file);}
-  else if(a==='tunerow'){P.play(b.dataset.mhz,b.dataset.mode||'fm',b.dataset.name);}
+  else if(a==='tunerow'){if(b.classList.contains('on'))P.stop();else P.play(b.dataset.mhz,b.dataset.mode||'fm',b.dataset.name);}
   else if(a==='dscan'){e.preventDefault();const on=b.classList.contains('on');const r=await J('/api/sdrt/dmrscan?on='+(on?0:1)+'&kind='+b.dataset.kind+'&step=90');toast(r&&r.error?r.error:(on?'Scan stopped':'Scanning '+b.dataset.kind.toUpperCase()));setTimeout(poll.dig,800);}
   else if(a==='dnext'){e.preventDefault();await fetch('/api/sdrt/dmrscan?next=1');setTimeout(poll.dig,800);}
   else if(a==='restart'){await fetch('/api/restart');toast('The app restarts as soon as nothing is playing');}
