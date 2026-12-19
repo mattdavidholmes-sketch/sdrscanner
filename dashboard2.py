@@ -2949,7 +2949,12 @@ class H2(v1.H):
         if u.path in ICON_FILES:                                            # (v183) the program's icon: browser tab, iPhone / iPad home screen, installed web app
             try: return self.send(open(os.path.join(HERE, "icons", ICON_FILES[u.path][0]), "rb").read(), ICON_FILES[u.path][1])
             except OSError: return self.send("no icon", "text/plain", 404)
-        if u.path in ("/ops", "/ops/"):                                     # (19 Dec 2026) the classic app, unchanged, in the Toronto Radio Ops look: same page as / plus ui/theme.css and ui/ops_extra.html, read on every request. / itself is never themed
+        if u.path in ("/ops", "/ops/", "/ham", "/ham/") or (u.path == "/" and is_remote(self) and parse_qs(u.query).get("classic", ["0"])[0] != "1"):
+            # (19 Dec 2026) HAM: the new transceiver-style app (ui/ham.html, read on every request). Remote visitors (radio.mattlock.ca) get it at /;
+            # on the Mac http://localhost:8765 stays the classic page. /?classic=1 gives the classic page remotely; /themed is the classic page in the ops colours.
+            try: return self.send(open(os.path.join(HERE, "ui", "ham.html"), encoding="utf-8").read())
+            except OSError: return self.send("ham page missing (ui/ham.html)", "text/plain", 404)
+        if u.path in ("/themed", "/themed/"):
             try: panel = open(os.path.join(HERE, "monitor_panel.html"), encoding="utf-8").read()
             except OSError: panel = ""
             try: css = open(os.path.join(HERE, "ui", "theme.css"), encoding="utf-8").read()
