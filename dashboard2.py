@@ -557,9 +557,24 @@ def bank_merge(live):
             nm = next((n for m, _, n in getattr(v1, "WALKIES", []) if abs(r["mhz"] - m) < 0.0013), None)
             if nm and placeholder_name(r.get("name")): r["name"] = walkie_name(r["mhz"], nm)
             if nm: r["cat"] = walkie_cat(r["mhz"]); r["service"] = r.get("service") or walkie_service(r["mhz"])
+    for r in out:                                                         # (19 Dec 2026) the tone a channel uses, as the "privacy code" number on walkie-talkies
+        if r.get("cat") not in ("Ham", "Ham repeater", "Airport"): r["tone"] = tone_with_code(r.get("tone"))
     return out
 LIST_CAP = 300
 LIST_CAP_ANALOG = 500
+
+# (19 Dec 2026) The 38 standard CTCSS tones in the order consumer walkie-talkies number them as "privacy codes" 1-38 - the same on Motorola
+# Talkabout, Cobra, Midland and DeWalt FRS radios (their DCS codes 39+ are numbered differently by each brand, so only the tone is shown).
+CTCSS_CODES = [67.0, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4, 100.0, 103.5, 107.2, 110.9, 114.8, 118.8, 123.0, 127.3, 131.8,
+               136.5, 141.3, 146.2, 151.4, 156.7, 162.2, 167.9, 173.8, 179.9, 186.2, 192.8, 203.5, 210.7, 218.1, 225.7, 233.6, 241.8, 250.3]
+def tone_with_code(t):
+    if not t or "code" in t: return t or ""
+    m = re.search(r"CTCSS\s*([\d.]+)", t) or re.fullmatch(r"\s*([\d.]+)\s*", t)
+    if not m: return t
+    try: f = float(m.group(1))
+    except ValueError: return t
+    i = next((k for k, c in enumerate(CTCSS_CODES, 1) if abs(c - f) < 0.35), None)
+    return f"{t} · privacy code {i}" if i else t
 
 _RADIO_FILES = {"key": None, "val": {}}
 def radio_file_channels():
