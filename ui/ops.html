@@ -125,10 +125,6 @@ body.alert #p-fire::before,body.alert #p-fire::after{border-color:var(--red)}
 .leaflet-container{background:#03060a;font-family:var(--mono)}
 .darktiles{filter:invert(1) hue-rotate(180deg) brightness(.62) contrast(1.15) saturate(.35) sepia(.25) hue-rotate(160deg)}
 #p-map{position:relative}
-.sweep{position:absolute;inset:38px 0 0 0;pointer-events:none;z-index:450;overflow:hidden}
-.sweep::before{content:"";position:absolute;left:50%;top:50%;width:160%;aspect-ratio:1;transform:translate(-50%,-50%);
-  background:conic-gradient(from 0deg,rgba(47,226,255,.10),rgba(47,226,255,0) 35deg,transparent 360deg);border-radius:50%;animation:spin 6s linear infinite}
-@keyframes spin{to{transform:translate(-50%,-50%) rotate(360deg)}}
 .leaflet-control-attribution{background:rgba(3,6,10,.7)!important;color:var(--faint)!important;font-size:9px}
 .leaflet-control-attribution a{color:var(--dim)!important}
 .acft{position:relative}
@@ -223,7 +219,7 @@ pre.log{margin:0;padding:12px;font-family:var(--fig);font-size:11px;color:var(--
     <div class="col">
       <div class="panel grow" id="p-map">
         <div class="ph"><span class="n">03</span> City picture <span class="r" id="mapnote"></span></div>
-        <div id="map"></div><div class="sweep"></div>
+        <div id="map"></div>
         <div class="hud" id="hud"></div>
       </div>
       <div class="panel grow" id="p-calls">
