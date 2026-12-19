@@ -1,0 +1,19 @@
+<!-- (19 Dec 2026) added to the classic app at /ops only: the mattlock.ca/radio 2-hour scan button and a link to the city overview -->
+<script>
+(function(){
+  var CTL=location.protocol+'//'+location.hostname+':8766', S=null;
+  var b=document.createElement('button'); b.id='radiobtn'; b.className='ghost';
+  b.title='mattlock.ca/radio is fed only while you listen. Tap for a 2-hour scan that shares everything even when you are not listening.';
+  b.style.cssText='margin-left:8px;white-space:nowrap';
+  var o=document.createElement('a'); o.href='/overview'; o.className='ghost'; o.textContent='City overview'; o.style.cssText='margin-left:8px;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;padding:6px 12px;border:1px solid var(--line);border-radius:10px;color:var(--ink)';
+  function paint(){ if(!S){b.textContent='mattlock.ca/radio: feed off';return;}
+    var left=S.boost_until?Math.max(0,S.boost_until-Date.now()/1000):0;
+    b.textContent= left>0 ? ('2-hour scan: '+Math.round(left/60)+' min left (stop)') : (S.listening?'mattlock.ca/radio: live while listening':'mattlock.ca/radio: resting - start 2-hour scan'); }
+  /* same-origin door first (/api/radiofeed), the feed's own port second */
+  function ask(q){ return fetch('/api/radiofeed'+(q?'?hours='+q:''),{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json();}).catch(function(){ return fetch(CTL+(q?'/boost?hours='+q:'/status'),{cache:'no-store'}).then(function(r){return r.json();}); }); }
+  function status(){ ask('').then(function(j){S=j&&!j.error?j:null;paint();}).catch(function(){S=null;paint();}); }
+  b.onclick=function(){ var on=S&&S.boost_until>Date.now()/1000; ask(on?'0':'2').then(function(j){S=j;paint();}).catch(function(){alert('The mattlock.ca/radio feed is not running on this Mac.');}); };
+  function place(){ var st=document.getElementById('status'); var host=st&&st.parentElement; if(!host){setTimeout(place,500);return;} host.appendChild(b); host.appendChild(o); status(); setInterval(status,15000); }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',place); else place();
+})();
+</script>

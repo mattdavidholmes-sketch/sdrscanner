@@ -2835,9 +2835,23 @@ class H2(v1.H):
         if u.path in ICON_FILES:                                            # (v183) the program's icon: browser tab, iPhone / iPad home screen, installed web app
             try: return self.send(open(os.path.join(HERE, "icons", ICON_FILES[u.path][0]), "rb").read(), ICON_FILES[u.path][1])
             except OSError: return self.send("no icon", "text/plain", 404)
-        if u.path in ("/ops", "/ops/"):                                     # (19 Dec 2026) the operations dashboard - read from ui/ops.html on every request, so it can change without a restart
-            try: return self.send(open(os.path.join(HERE, "ui", "ops.html"), encoding="utf-8").read())
-            except OSError: return self.send("ops page missing (ui/ops.html)", "text/plain", 404)
+        if u.path in ("/ops", "/ops/"):                                     # (19 Dec 2026) the classic app, unchanged, in the Toronto Radio Ops look: same page as / plus ui/theme.css and ui/ops_extra.html, read on every request. / itself is never themed
+            try: panel = open(os.path.join(HERE, "monitor_panel.html"), encoding="utf-8").read()
+            except OSError: panel = ""
+            try: css = open(os.path.join(HERE, "ui", "theme.css"), encoding="utf-8").read()
+            except OSError: css = ""
+            try: extra = open(os.path.join(HERE, "ui", "ops_extra.html"), encoding="utf-8").read()
+            except OSError: extra = ""
+            page = APP.replace("</head>", "<style>" + css + "</style></head>", 1).replace("</body>", panel + extra + "</body>", 1)
+            return self.send(page)
+        if u.path == "/api/radiofeed":                                      # (19 Dec 2026) same-origin door to the mattlock.ca/radio feed's control port (8766), for browsers that block another port
+            import urllib.request as _ur
+            q = parse_qs(u.query); sub = "/boost?hours=" + q["hours"][0] if "hours" in q else "/status"
+            try: return self.send(_ur.urlopen("http://127.0.0.1:8766" + sub, timeout=4).read().decode(), "application/json")
+            except Exception: return self.send(json.dumps({"error": "feed not running"}), "application/json", 503)
+        if u.path in ("/overview", "/overview/"):                           # (19 Dec 2026) the city overview (map, Fire/EMS, calls) - the same page mattlock.ca/radio shows, with controls here
+            try: return self.send(open(os.path.join(HERE, "ui", "radio_public.html"), encoding="utf-8").read())
+            except OSError: return self.send("overview page missing (ui/radio_public.html)", "text/plain", 404)
         if u.path == "/m":                                                  # (v157) the phone-first screen
             try: return self.send(open(os.path.join(HERE, "mobile_page_v7.html"), encoding="utf-8").read())
             except OSError: return self.send("mobile page missing", "text/plain", 404)

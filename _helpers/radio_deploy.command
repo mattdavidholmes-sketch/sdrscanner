@@ -13,7 +13,7 @@ if [ ! -f "$CFG" ]; then
   python3 -c "import json,sys;json.dump({'url':'https://mattlock.ca/radio','push_key':sys.argv[1],'view_key':sys.argv[2]},open(sys.argv[3],'w'))" "$PK" "$VK" "$CFG"; chmod 600 "$CFG"; NEW=1
 fi
 PK=$(python3 -c "import json;print(json.load(open('$CFG'))['push_key'])"); VK=$(python3 -c "import json;print(json.load(open('$CFG'))['view_key'])")
-mkdir -p dist; cp "$ROOT/ui/ops.html" dist/index.html
+mkdir -p dist; cp "$ROOT/ui/radio_public.html" dist/index.html
 echo "== whoami"; "${WR[@]}" whoami 2>&1 | grep -v -i token | tail -8
 echo "== deploy"; "${WR[@]}" deploy 2>&1 | tail -20; DEP=$?
 if [ -n "$NEW" ] || [ "$1" = "keys" ]; then
