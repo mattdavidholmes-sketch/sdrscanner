@@ -16,7 +16,7 @@
     var tabs=document.querySelector('main > .tabs'); if(!tabs){setTimeout(build,400);return;}
     document.body.classList.add('lux');
     var side=document.createElement('aside'); side.id='lux-side';
-    var hdr=document.querySelector('header > div:first-child'); var sub=hdr?hdr.querySelector('.sub,.sv,small'):null;
+    var hdr=document.querySelector('header > div:first-child'); if(hdr)hdr.id='lux-brand0'; var sub=hdr?hdr.querySelector('.sub,.sv,small'):null;
     side.innerHTML='<div class="lb"><b>SDR Scanner</b><span>Toronto Radio</span><small id="lux-sub"></small></div><nav id="lux-nav"><div class="grp">Listen</div></nav><div class="foot"><div>Live on mattlock.ca/radio while you listen.</div><button id="lux-radio"></button><button id="lux-over">City overview</button></div>';
     document.body.appendChild(side);
     var nav=side.querySelector('#lux-nav'), order=['freq','dir','digital','air','map','nets','qso','radio','recs','debug'], groups={freq:'Listen',air:'Air & map',nets:'Amateur',recs:'Records'};
@@ -25,9 +25,13 @@
       if(groups[k]&&k!=='freq'){var g=document.createElement('div');g.className='grp';g.textContent=groups[k];nav.appendChild(g);}
       var n=document.createElement('button'); n.dataset.t=k; var label=b.childNodes[0]?b.childNodes[0].textContent.trim():b.textContent.trim(); var cnt=b.querySelector('.tag');
       n.innerHTML=svg(k)+'<span>'+label+'</span>'+(cnt?'<span class="ct" data-ct="'+k+'">'+cnt.textContent+'</span>':''); n.onclick=function(){b.click();window.scrollTo({top:0,behavior:'smooth'});}; nav.appendChild(n); });
-    function sync(){ nav.querySelectorAll('button[data-t]').forEach(function(n){ var b=btns[n.dataset.t]; n.classList.toggle('on',!!(b&&b.classList.contains('on'))); var c=b&&b.querySelector('.tag'), s=n.querySelector('.ct'); if(c&&s)s.textContent=c.textContent; });
-      var src=document.querySelector('header > div:first-child'); var t=src?src.textContent.replace('SDR Scanner','').trim():''; var ls=document.getElementById('lux-sub'); if(ls)ls.textContent=t; }
-    new MutationObserver(sync).observe(tabs,{subtree:true,attributes:true,childList:true,characterData:true}); setInterval(sync,5000); sync();
+    var sync=function(){ nav.querySelectorAll('button[data-t]').forEach(function(n){ var b=btns[n.dataset.t]; n.classList.toggle('on',!!(b&&b.classList.contains('on'))); var c=b&&b.querySelector('.tag'), s=n.querySelector('.ct'); if(c&&s)s.textContent=c.textContent; });
+      var src=document.getElementById('lux-brand0'); var t=src?src.textContent.replace('SDR Scanner','').trim():''; var ls=document.getElementById('lux-sub'); if(ls)ls.textContent=t; };
+    /* page title in the top bar, as in D-Tools: the section you are on */
+    var hd=document.querySelector('header'), pt=document.createElement('div'); pt.id='lux-title'; hd.insertBefore(pt, hd.firstChild);
+    var ph=document.getElementById('phone'); if(ph){ var f=side.querySelector('.foot'); var d=document.createElement('div'); d.id='lux-phone'; f.insertBefore(d, f.firstChild); setInterval(function(){d.textContent=ph.textContent;},3000); d.textContent=ph.textContent; }
+    var _sync=sync; sync=function(){ _sync(); var on=tabs.querySelector('button.on'); pt.innerHTML='<b>'+(on?(on.childNodes[0]?on.childNodes[0].textContent.trim():on.textContent.trim()):'')+'</b><span>Toronto · live</span>'; };
+    new MutationObserver(function(){sync();}).observe(tabs,{subtree:true,attributes:true,childList:true,characterData:true}); setInterval(function(){sync();},5000); sync();
     rb=side.querySelector('#lux-radio'); rb.onclick=function(){ var on=S&&S.boost_until>Date.now()/1000; ask(on?'0':'2').then(function(j){S=j;paint();}).catch(function(){alert('The mattlock.ca/radio feed is not running on this Mac.');}); };
     side.querySelector('#lux-over').onclick=function(){location.href='/overview';};
     status(); setInterval(status,15000);
