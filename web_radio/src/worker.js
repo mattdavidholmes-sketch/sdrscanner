@@ -8,7 +8,7 @@ const BASE = "/radio";
 const same = (a, b) => { if (typeof a !== "string" || typeof b !== "string" || !a || a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
 const cookieOf = (req, name) => { const m = (req.headers.get("cookie") || "").match(new RegExp("(?:^|;\\s*)" + name + "=([^;]+)")); return m ? decodeURIComponent(m[1]) : ""; };
 const json = (o, status = 200) => new Response(typeof o === "string" ? o : JSON.stringify(o), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store, private", "x-robots-tag": "noindex" } });
-const page = (title, body, status) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>
+const page = (title, body, status) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="icon" href="https://mattlock.ca/radio/icon.png"><style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#05080d;color:#e6f1f8;font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif}
 .c{max-width:460px;margin:24px;padding:32px 34px;background:#0a1320;border:1px solid #13314a;border-radius:16px} h1{font-size:20px;margin:0 0 10px} p{margin:0 0 10px;color:#7f9bb0}</style></head><body><div class="c">${body}</div></body></html>`,
   { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" } });
@@ -49,6 +49,10 @@ export default {
       return new Response(null, { status: 302, headers: { location: BASE + "/?view=1", "set-cookie": `rv=${t}; Path=${BASE}/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}`, "cache-control": "no-store" } });
     }
     if (rest === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n", { headers: { "content-type": "text/plain" } });
+    if (rest === "/icon.png" || rest === "/favicon.ico") {                      // the scanner's own app icon, same as everywhere else
+      const r = await env.ASSETS.fetch(new Request(url.origin + (rest === "/icon.png" ? "/icon-192.png" : "/favicon.ico")));
+      return new Response(r.body, { status: r.status, headers: { "content-type": rest === "/icon.png" ? "image/png" : "image/x-icon", "cache-control": "public, max-age=86400" } });
+    }
     const ok = same(cookieOf(req, "rv"), env.VIEW_KEY || "");
     if (rest.startsWith("/api/")) {
       if (!ok) return json({ error: "sign-in" }, 401);

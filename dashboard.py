@@ -2315,7 +2315,9 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path); q = parse_qs(u.query)
         if u.path == "/stream":
             mhz = float(q.get("mhz", ["146.52"])[0]); mode = q.get("mode", ["fm"])[0]
-            sqv = q.get("sq", ["auto"])[0]; manual = None if sqv == "auto" else int(float(sqv))
+            sqv = q.get("sq", ["auto"])[0]
+            try: manual = None if sqv in ("auto", "open", "") else int(float(sqv))      # (19 Dec 2026) "open" / junk never crashes the request
+            except ValueError: manual = None
             voice = q.get("voice", ["1"])[0] != "0"; raw = q.get("raw", ["0"])[0] == "1"
             if not shutil.which("rtl_fm"): return self.send("rtl_fm not installed - run _launchers/setup.command", "text/plain", 500)
             if not tunable(mhz, mode): return self.send(f"{mhz} MHz is outside the dongle's range (24-1766 MHz)", "text/plain", 400)
@@ -2348,7 +2350,9 @@ class H(BaseHTTPRequestHandler):
             return
         if u.path == "/playmac":
             mhz = float(q.get("mhz", ["146.52"])[0]); mode = q.get("mode", ["fm"])[0]
-            sqv = q.get("sq", ["auto"])[0]; manual = None if sqv == "auto" else int(float(sqv))
+            sqv = q.get("sq", ["auto"])[0]
+            try: manual = None if sqv in ("auto", "open", "") else int(float(sqv))      # (19 Dec 2026) "open" / junk never crashes the request
+            except ValueError: manual = None
             if not shutil.which("rtl_fm"): return self.send("rtl_fm not installed - run _launchers/setup.command", "text/plain", 500)
             if not shutil.which("play"): return self.send("sox 'play' not installed - run _launchers/setup.command", "text/plain", 500)
             ok, msg = play_mac(mhz, mode, manual, q.get("name", [""])[0], q.get("cat", ["All"])[0])
