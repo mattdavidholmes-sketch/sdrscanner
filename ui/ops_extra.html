@@ -17,7 +17,7 @@
     document.body.classList.add('lux');
     var side=document.createElement('aside'); side.id='lux-side';
     var hdr=document.querySelector('header > div:first-child'); if(hdr)hdr.id='lux-brand0'; var sub=hdr?hdr.querySelector('.sub,.sv,small'):null;
-    side.innerHTML='<div class="lb"><b>SDR Scanner</b><span>Toronto Radio</span><small id="lux-sub"></small></div><nav id="lux-nav"><div class="grp">Listen</div></nav><div class="foot"><div>Live on mattlock.ca/radio while you listen.</div><button id="lux-radio"></button><button id="lux-over">City overview</button></div>';
+    side.innerHTML='<div class="lb"><b>SDR Scanner</b><span>Toronto Radio</span><small id="lux-sub"></small></div><nav id="lux-nav"><a href="/overview">'+svg('map').replace('M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14','M3 13h4v7H3zM10 9h4v11h-4zM17 4h4v16h-4z')+'<span>City overview</span></a><div class="grp">Listen</div></nav><div class="foot"><div>Live on mattlock.ca/radio while you listen.</div><button id="lux-radio"></button></div>';
     document.body.appendChild(side);
     var nav=side.querySelector('#lux-nav'), order=['freq','dir','digital','air','map','nets','qso','radio','recs','debug'], groups={freq:'Listen',air:'Air & map',nets:'Amateur',recs:'Records'};
     var btns={}; tabs.querySelectorAll('button[data-t]').forEach(function(b){btns[b.dataset.t]=b;});
@@ -33,7 +33,6 @@
     var _sync=sync; sync=function(){ _sync(); var on=tabs.querySelector('button.on'); pt.innerHTML='<b>'+(on?(on.childNodes[0]?on.childNodes[0].textContent.trim():on.textContent.trim()):'')+'</b><span>Toronto · live</span>'; };
     new MutationObserver(function(){sync();}).observe(tabs,{subtree:true,attributes:true,childList:true,characterData:true}); setInterval(function(){sync();},5000); sync();
     rb=side.querySelector('#lux-radio'); rb.onclick=function(){ var on=S&&S.boost_until>Date.now()/1000; ask(on?'0':'2').then(function(j){S=j;paint();}).catch(function(){alert('The mattlock.ca/radio feed is not running on this Mac.');}); };
-    side.querySelector('#lux-over').onclick=function(){location.href='/overview';};
     status(); setInterval(status,15000);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',build); else build();
