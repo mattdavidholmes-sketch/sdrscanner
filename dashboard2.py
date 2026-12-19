@@ -2835,6 +2835,9 @@ class H2(v1.H):
         if u.path in ICON_FILES:                                            # (v183) the program's icon: browser tab, iPhone / iPad home screen, installed web app
             try: return self.send(open(os.path.join(HERE, "icons", ICON_FILES[u.path][0]), "rb").read(), ICON_FILES[u.path][1])
             except OSError: return self.send("no icon", "text/plain", 404)
+        if u.path in ("/ops", "/ops/"):                                     # (19 Dec 2026) the operations dashboard - read from ui/ops.html on every request, so it can change without a restart
+            try: return self.send(open(os.path.join(HERE, "ui", "ops.html"), encoding="utf-8").read())
+            except OSError: return self.send("ops page missing (ui/ops.html)", "text/plain", 404)
         if u.path == "/m":                                                  # (v157) the phone-first screen
             try: return self.send(open(os.path.join(HERE, "mobile_page_v7.html"), encoding="utf-8").read())
             except OSError: return self.send("mobile page missing", "text/plain", 404)

@@ -11,6 +11,7 @@ sleep 2; kill -TERM $DASH 2>/dev/null
 for i in $(seq 1 20); do curl -s -m 1 -o /dev/null http://127.0.0.1:8765/meter || break; sleep 1; done
 sleep 3
 { echo "== port 8765 after stop: $(curl -s -m 1 -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/meter || echo closed)"; echo "== processes left:"; ps -axo pid,command | grep -E "dashboard2|rtl_|sdr-trunk" | grep -v grep || echo "(none)"; } >> "$OUT"
+{ echo "== where the dongle is plugged in:"; system_profiler SPUSBHostDataType 2>/dev/null | awk '/^ *[A-Za-z].*:$/{name=$0} /Product ID: 0x2838/{found=1; print "   device:" name} found && /Location ID|Link Speed|Power/{print "  " $0} /^$/{if(found)exit}'; system_profiler SPUSBHostDataType 2>/dev/null | grep -B30 "Product ID: 0x2838" | grep -E "^ {4,10}[A-Za-z].*:$" | sed 's/^/   path: /'; } >> "$OUT" 2>&1
 echo "== TEST A: rtl_fm 444.8 alone into a file, 60 s (healthy = +240000 bytes every 5 s)" >> "$OUT"
 rtl_fm -f 444.8000M -M fm -s 24000 -g 49.6 -l 0 - 2>/tmp/dongletest.err > "$RAW" & P=$!
 for i in $(seq 5 5 60); do sleep 5; echo "  ${i} s: $(stat -f %z "$RAW")" >> "$OUT"; done
