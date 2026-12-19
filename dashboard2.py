@@ -4245,6 +4245,6 @@ if __name__ == "__main__":
         time.sleep(8)
         if os.path.exists(os.path.expanduser("~/Library/Application Support/SDR Scanner/radio_push.json")) and subprocess.call(["pgrep", "-f", "radio_push.py"], stdout=subprocess.DEVNULL) != 0:
             subprocess.Popen([sys.executable, os.path.join(HERE, "radio_push.py")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    threading.Thread(target=_radio_feed, daemon=True).start()
+    __import__("threading").Thread(target=_radio_feed, daemon=True).start()
     try: ThreadingHTTPServer(("0.0.0.0", PORT), H2).serve_forever()
     finally: v1.stop_player()
