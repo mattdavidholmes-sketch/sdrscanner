@@ -905,6 +905,7 @@ def gather(folder):
     usb = 0
     for lg in glob.glob(os.path.join(folder, "rtl_*.log")):
         try:
+            if time.time() - os.path.getmtime(lg) > 600: continue           # (19 Dec 2026) recent = last 10 min; an old log kept showing 118 after the dongle had recovered
             with open(lg, "rb") as fh: fh.seek(max(0, os.path.getsize(lg) - 4000)); usb += fh.read().decode(errors="ignore").count("failed with -4")
         except OSError: pass
     out["usb_errors_recent"] = usb; out["background"] = BG_STATE.get("what", ""); out["background_last"] = BG_STATE.get("last", "")
