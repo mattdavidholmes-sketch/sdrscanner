@@ -40,13 +40,13 @@ export default {
     if (rest === "" || rest === "/" || rest === "/app") {
       let target = "https://radio.mattlock.ca/";
       try { const a = JSON.parse(await feed.get("app") || "{}"); if (a.app_url && Date.now() / 1000 - (a.at || 0) < 7 * 86400) target = a.app_url.replace(/\/?$/, "/"); } catch (e) {}
-      if (url.searchParams.get("view") !== "1") return Response.redirect(target, 302);
+      return Response.redirect(target, 302);                                   // (24 Dec 2026) one app only: the read-only snapshot page (?view=1) is retired
     }
     if (rest === "") return Response.redirect(url.origin + BASE + "/" + url.search, 302);
     if (rest.startsWith("/join/")) {
       const t = rest.slice(6).replace(/[^A-Za-z0-9_-]/g, "");
       if (!same(t, env.VIEW_KEY || "")) return page("Invitation not valid", `<h1>This invitation is no longer valid</h1><p>Ask Matt for a new link.</p>`, 403);
-      return new Response(null, { status: 302, headers: { location: BASE + "/?view=1", "set-cookie": `rv=${t}; Path=${BASE}/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}`, "cache-control": "no-store" } });
+      return new Response(null, { status: 302, headers: { location: BASE + "/", "set-cookie": `rv=${t}; Path=${BASE}/; HttpOnly; SameSite=Lax; Max-Age=31536000${secure}`, "cache-control": "no-store" } });
     }
     if (rest === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n", { headers: { "content-type": "text/plain" } });
     if (rest === "/icon.png" || rest === "/favicon.ico") {                      // the scanner's own app icon, same as everywhere else

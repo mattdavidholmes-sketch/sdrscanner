@@ -3054,11 +3054,10 @@ class H2(v1.H):
         if u.path in ICON_FILES:                                            # (v183) the program's icon: browser tab, iPhone / iPad home screen, installed web app
             try: return self.send(open(os.path.join(HERE, "icons", ICON_FILES[u.path][0]), "rb").read(), ICON_FILES[u.path][1])
             except OSError: return self.send("no icon", "text/plain", 404)
-        if u.path in ("/air", "/air/"):                                     # (24 Dec 2026) that page is gone - its aircraft groups are in this dashboard; old tabs and bookmarks land here
+        if u.path in ("/air", "/air/", "/overview", "/overview/", "/themed", "/themed/"):                                     # (24 Dec 2026) Matt: "we have 2 different SDR scanners, what is going on" - ONE app: those extra pages are gone, old tabs and bookmarks land on /
             self.send_response(302); self.send_header("Location", "/"); self.send_header("Content-Length", "0"); self.end_headers(); return
-        if u.path in ("/ops", "/ops/", "/ham", "/ham/") or (u.path == "/" and is_remote(self) and parse_qs(u.query).get("classic", ["0"])[0] != "1"):
-            # (19 Dec 2026) HAM: the new transceiver-style app (ui/ham.html, read on every request). Remote visitors (radio.mattlock.ca) get it at /;
-            # on the Mac http://localhost:8765 stays the classic page. /?classic=1 gives the classic page remotely; /themed is the classic page in the ops colours.
+        if u.path in ("/ops", "/ops/", "/ham", "/ham/"):
+            # (19 Dec 2026) HAM: the transceiver-style page (ui/ham.html). (24 Dec 2026) no longer what radio.mattlock.ca opens: / is the same app on the Mac and on the web.
             try: return self.send(open(os.path.join(HERE, "ui", "ham.html"), encoding="utf-8").read())
             except OSError: return self.send("ham page missing (ui/ham.html)", "text/plain", 404)
         if u.path in ("/themed", "/themed/"):
@@ -4371,7 +4370,9 @@ if __name__ == "__main__":
     print(f"Dashboard v2: http://localhost:{PORT}   (phone: http://{v1.lan_ip()}:{PORT})   Ctrl-C to stop")
     if sys.platform == "darwin" and not os.environ.get("SDR_RESTARTED"):   # (v185) a cold start opens the dashboard once; a restart of itself does not open another tab
         subprocess.Popen(["open", f"http://localhost:{PORT}"])
-    def _radio_feed():   # (19 Dec 2026) mattlock.ca/radio: start the read-only feed once the server answers, only when it has been set up and is not already running
+    def _radio_feed():
+        return              # (24 Dec 2026) the read-only page it fed is retired (one app: radio.mattlock.ca = this app), so nothing is pushed any more
+        # (19 Dec 2026) mattlock.ca/radio: start the read-only feed once the server answers, only when it has been set up and is not already running
         time.sleep(8)
         if os.path.exists(os.path.expanduser("~/Library/Application Support/SDR Scanner/radio_push.json")) and subprocess.call(["pgrep", "-f", "radio_push.py"], stdout=subprocess.DEVNULL) != 0:
             subprocess.Popen([sys.executable, os.path.join(HERE, "radio_push.py")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
