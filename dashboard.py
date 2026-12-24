@@ -1686,6 +1686,13 @@ def top_today(n=20):
 # (v157) "Union Station": the actual Union Station porter/platform-ops radio is NOT on the Metrolinx P25 trunked system - it's a
 # separate analog (narrow FM) licence held by Toronto Terminals Railway Co. (the company that physically runs the station) plus two
 # Via Rail Union Station licences (ISED licence list). This is the closest thing to "the porters" a receiver can actually hear.
+# (24 Dec 2026) "I hear train horns - Willowbrook / Mimico": the analog channels of the lines that pass Riverwood Parkway, in one monitor.
+# Oakville Sub (Lakeshore West: GO, VIA, CN freight through Mimico and Willowbrook Yard), Canpa Sub (CP's Mimico connection), Galt Sub (CP main
+# through Lambton / West Toronto), Weston Sub RTC, the Union corridor, VIA TMC. GO's own crews are on Metrolinx Central P25 (SDRTrunk).
+TRAINS_NEAR_ME = [(160.935, "fm", "CN3 RTC Oakville Sub (Mimico - Union)"), (161.025, "fm", "CN8 RTC Oakville Sub"), (160.725, "fm", "CP78 Canpa Sub (Mimico connection)"),
+                  (161.475, "fm", "CP1 Galt Sub road"), (161.325, "fm", "CP5 Galt Sub"), (161.415, "fm", "CN1 road / standby"), (160.665, "fm", "CN4 RTC Weston / Halton"),
+                  (161.205, "fm", "CN2 RTC Kingston Sub"), (161.535, "fm", "CP7 RTC call-in"), (161.58, "fm", "CP RTC call-in 2"),
+                  (463.9625, "fm", "VIA TMC (PL 103.5)"), (451.725, "fm", "VIA Union porters"), (461.2125, "fm", "TTR Union stationmaster")]
 UNION_STATION = [(m, "fm", n) for m, n in (
     (466.2125, "Union Station platform ops (Toronto Terminals Railway)"), (461.2125, "Union Station platform ops 2 (Toronto Terminals Railway)"),
     (451.7250, "Via Rail Union Station"), (456.7250, "Via Rail Union Station 2"),
@@ -1766,6 +1773,7 @@ def monitor_list(cat="All", minutes=30, limit=30):
     if cat == "YYZ Departures": return [c for c in YYZ_DEP if round(c[0], 4) not in lo]           # (v190)
     if cat == "Toronto Centre": return [c for c in TOR_CENTRE if round(c[0], 4) not in lo]        # (v210)
     if cat == "TTC Etobicoke": return [c for c in TTC_ETOB if round(c[0], 4) not in lo]            # (v153)
+    if cat == "Trains near me": return [c for c in TRAINS_NEAR_ME if round(c[0], 4) not in lo]   # (24 Dec 2026) Mimico / Willowbrook / Oakville Sub analog
     if cat == "Union Station": return [c for c in UNION_STATION if round(c[0], 4) not in lo]       # (v157)
     if cat == "CP Etobicoke Yard": return [c for c in CP_ETOBICOKE if round(c[0], 4) not in lo]   # (v158)
     if cat == "GFL Environmental": return [c for c in GFL_ENV if round(c[0], 4) not in lo]        # (v169)

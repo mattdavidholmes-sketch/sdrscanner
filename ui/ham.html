@@ -240,7 +240,7 @@ details.dg .freqs{padding:0 0 6px 48px;background:#101216}details.dg .freqs .row
   <div class="fn">
     <button class="key" data-act="monitor" id="monkey">MONITOR<small id="monlab">my channels</small></button>
     <button class="key" data-act="sweep" id="sweepkey">SWEEP<small id="sweeplab">this band</small></button>
-    <button class="key" data-act="top">TOP 20<small>busiest today</small></button>
+    <button class="key" data-act="trains">TRAINS<small>Mimico · Willowbrook</small></button>
     <button class="key" data-act="dig">DIG<small>SDRTrunk</small></button>
     <button class="key" data-act="out" id="outkey">OUT<small id="outlab">Mac</small></button>
     <button class="key" data-act="chirp">CHIRP<small>UV-32 file</small></button>
@@ -263,7 +263,7 @@ details.dg .freqs{padding:0 0 6px 48px;background:#101216}details.dg .freqs .row
     <div class="sv" id="s-nets"><div class="pb" id="nets"><div class="empty">Loading nets…</div></div></div>
     <div class="sv" id="s-log"><div class="pb" id="log"><div class="empty">Loading…</div></div></div>
     <div class="sv" id="s-air"><div id="map"></div><div class="pb" id="airlist"></div></div>
-    <div class="sv" id="s-sys"><dl class="kv" id="sys"></dl><div style="padding:0 14px 14px;display:flex;gap:8px;flex-wrap:wrap"><button class="key" data-act="restart">Restart app<small>when idle</small></button><a class="key" href="/" style="text-decoration:none;display:inline-grid;place-items:center">Classic page</a><a class="key" href="/api/chirp" style="text-decoration:none;display:inline-grid;place-items:center">CHIRP file</a><button class="key" id="feedkey" data-act="feed">mattlock.ca<small id="feedlab">…</small></button></div></div>
+    <div class="sv" id="s-sys"><dl class="kv" id="sys"></dl><div style="padding:0 14px 14px;display:flex;gap:8px;flex-wrap:wrap"><button class="key" data-act="top">Top 20<small>busiest today</small></button><button class="key" data-act="restart">Restart app<small>when idle</small></button><a class="key" href="/" style="text-decoration:none;display:inline-grid;place-items:center">Classic page</a><a class="key" href="/api/chirp" style="text-decoration:none;display:inline-grid;place-items:center">CHIRP file</a><button class="key" id="feedkey" data-act="feed">mattlock.ca<small id="feedlab">…</small></button></div></div>
   </section>
 </div>
 </div>
@@ -380,6 +380,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
   else if(a==='stop'){P.stop();}
   else if(a==='monitor'){let c=(band==='Recent'||band==='All')?'All':band;if(c==='FRS/GMRS')c='FRS GMRS';if(c==='Ham')c='Ham simplex';P.play(0.1,'monitor','Monitor · '+(c==='All'?'all my channels':(c==='FRS GMRS'?'FRS / GMRS - all 22 channels':c)),'&cat='+encodeURIComponent(c));}
   else if(a==='top'){P.play(0.1,'monitor','Top 20 · busiest today','&cat=Top');}
+  else if(a==='trains'){P.play(0.1,'monitor','Trains near me · Oakville Sub · Canpa · Galt · Union','&cat='+encodeURIComponent('Trains near me'));}
   else if(a==='sweep'){const c=(band==='Recent')?'All':band;const r=await J('/api/scan?cat='+encodeURIComponent(c));if(!r||r.error){toast((r&&r.error)||'Could not start the sweep');return;}toast(r.deferred?'Sweep of '+c+' starts 20 s after you stop listening':'Sweeping '+(c==='All'?'all my bands':c)+' - '+(r.bands||[]).join(' + '));setTimeout(poll.slow,3000);}
   else if(a==='chirp'){location.href='/api/chirp';}
   else if(a==='chirpcar'){location.href='/api/chirp?set=car';}
