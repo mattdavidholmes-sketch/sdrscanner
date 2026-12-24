@@ -3275,7 +3275,10 @@ class H2(v1.H):
             cat = q.get("cat", ["All"])[0]
             bands = v1.sdr_scan.CATEGORY_BANDS.get(cat)
             if not bands: return self.send(json.dumps({"error": f"no band set for {cat}"}), "application/json")
-            key = sweep_choice(cat)[0]                                         # (v250) remembered: this sweep is taken up again when it has run its hours
+            # (24 Dec 2026) a one-band sweep from a chip or the rig's SWEEP key is a one-off: when it has run, the idle sweep goes back to
+            # everything. The remembered choice is only set by ?keep=1. (The Retail choice of 19 Dec left the scanner sweeping stores only for
+            # five days - nothing else near the house was identified.)
+            key = sweep_choice(cat)[0] if q.get("keep", ["0"])[0] == "1" or cat == "All" else _sweep_key(cat)
             names = [v1.sdr_scan.BANDS[b][0] for b in bands]
             try:
                 # A listen is never interrupted by a sweep: while something plays, the new sweep is queued and starts
