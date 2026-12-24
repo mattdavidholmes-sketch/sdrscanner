@@ -575,6 +575,7 @@ class RtlTcp:
                                      stdout=log or subprocess.DEVNULL, stderr=subprocess.STDOUT)
         self.sock = None
         for _ in range(60):
+            if self.proc.poll() is not None: break             # (24 Dec 2026) rtl_tcp has quit (no dongle): say so now - this loop used to sit out its 15 s first
             try:
                 s = socket.create_connection(("127.0.0.1", TCP_PORT), timeout=1); s.settimeout(3); self.sock = s; break
             except OSError: time.sleep(0.25)
@@ -602,6 +603,30 @@ class RtlTcp:
         except Exception:
             try: self.proc.kill()
             except Exception: pass
+
+class Frozen:
+    """(24 Dec 2026) After a USB dropout the dongle can come back sending the same samples over and over: 00:36:47, every channel "70-87 dB over the noise"
+    and nothing to hear, with the app calling it fine. Real noise makes the averaged spectrum of two 0.1 s blocks differ by about 0.6 dB per bin;
+    a short repeating pattern gives the same spectrum each time. And whatever the length of the repeat: the first 40 samples of a block turning up
+    again, exactly, later in the block never happens in noise. seen() is True after five such blocks in a row (every third is looked at: about 1.6 s)."""
+    @staticmethod
+    def repeats(iq):
+        at = np.arange(1, len(iq) - 40)
+        for j in range(40):
+            at = at[iq[at + j] == iq[j]]
+            if not len(at): return False
+        return True
+    N = 4096; WIN = np.hanning(4096).astype(np.float32); LIMIT_DB = 0.08
+    def __init__(self): self.k = 0; self.prev = None; self.same = 0; self.diff = None
+    def seen(self, iq):
+        self.k += 1
+        if self.k % 3: return False
+        m = min(len(iq) // self.N, 48)
+        P = 10 * np.log10(np.mean(np.abs(np.fft.fft(iq[:m * self.N].reshape(m, self.N) * self.WIN, axis=1)) ** 2, axis=0) + 1e-9)
+        if self.prev is not None: self.diff = float(np.median(np.abs(P - self.prev)))
+        self.same = self.same + 1 if ((self.diff is not None and self.diff < self.LIMIT_DB) or self.repeats(iq)) else 0
+        self.prev = P
+        return self.same >= 5
 
 def group_channels(chans):
     """Split [(mhz, mode, name)] into windows <= WINDOW wide; returns [(center_hz, [chan tuples])]."""
@@ -720,15 +745,20 @@ class Channelizer:
                     for ch in self.chans:
                         if ch.mode == "am":
                             ch.rx = AB.AmRx(RATE, BLOCK // (FS // RATE), manual=self.manual); ch.confirmed = False
+                            # (24 Dec 2026) one clicked channel: open at 2 dB, close under 0 (was 4 and 2). On the 118 airband clips in diag/iq that is 410 s of
+                            # sound instead of 322, and none in 10 min of simulated noise. A scan keeps 4 / 2, so it does not stop on scraps.
+                            if len(self.groups) == 1 and self.manual is None and 108 <= ch.mhz < 137: ch.rx.threshold = 2.0       # ... or one airband group that never hops
                             ch.rx_scan = not self.solo_am; ch.rx.shut = self.dead_f.get(round(ch.mhz, 4))
                 for ch in self.chans:
                     ch.gate.n = max(0, AU.SETTLE - 2)          # the settle guard is for rtl_fm's DC filter; our own filters settle in 2 blocks
                     if round(ch.mhz, 4) in self.trusted: ch.gate.set_wide(True)
                 for ch in self.chans:                                  # known voice channels are never vetoed as 'data' (repeater tails)
                     if round(ch.mhz, 4) in self.trusted: ch.gate.detect_data = False
+                frozen = Frozen()
                 t0 = time.time(); last_any = None; opened = {}; graced = {}; grace_until = 0.0; proven_t = {}; nv = 0; tv = 0.0
                 while self.alive:
                     iq = self.tcp.block(); tb = time.time(); t_cpu = time.perf_counter()
+                    if frozen.seen(iq): raise RuntimeError("the SDR repeats the same samples (frozen)")
                     if nv == 0: tv = tb                                                  # (v206) does the dongle deliver all its samples? Blocks counted against the clock, 5 s at a time
                     elif nv % 50 == 0:
                         self.iq = round(5.0 / max(tb - tv, 0.5), 3); tv = tb
