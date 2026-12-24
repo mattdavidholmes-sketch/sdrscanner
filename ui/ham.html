@@ -99,6 +99,8 @@ a{color:var(--blue)}
 .bands::-webkit-scrollbar{display:none}
 .bands .key{flex:0 0 auto;min-height:44px;padding:8px 14px;font-size:11px;letter-spacing:.14em;text-align:left;display:flex;flex-direction:column;justify-content:center;gap:2px;border-radius:999px}
 .bands .key b{display:block;font-family:var(--mono);font-weight:400;font-size:10.5px;color:var(--muted);letter-spacing:0;text-transform:none}
+.airg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:0}
+@media(max-width:900px){.airg{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .bands .key.on b{color:#4a3a14}
 
 /* panels */
@@ -250,6 +252,7 @@ details.dg .freqs{padding:0 0 6px 48px;background:#101216}details.dg .freqs .row
 </section>
 
 <div class="bands" id="bands"></div>
+<div class="bands airg" id="airg" style="display:none"></div>
 
 <div class="main">
   <section class="panel">
@@ -339,7 +342,7 @@ function paintNow(){
   else if(sd.alive){$('#l-freq').textContent='DIGITAL';$('#l-mode').textContent=/nxdn/i.test(sd.target||'')?'NXDN':(/dmr/i.test(sd.target||'')?'DMR':'P25');$('#l-name').textContent=sd.name||sd.target||'SDRTrunk';smeter(sd.stream?0.6:0.2);$('#l-ch').textContent='TRUNK';
     const c=(sd.calls||[])[0];$('#l-stat').textContent=c?('last call · '+(c.label||c.to||'')+' · '+(c.t||'')):('decoding · '+ago(sd.secs)+' on');}
   else{$('#l-freq').textContent='---.----';$('#l-name').textContent='Nothing playing';smeter(0);$('#l-ch').textContent='MEM —';$('#l-mode').textContent=mode.toUpperCase().replace('FM','NFM').replace('WNFM','WFM');if(m.dongle_lost)$('#l-stat').textContent='DONGLE · '+(m.dongle_advice||'not responding');else if(!/tuning|error|timed/.test($('#l-stat').textContent))$('#l-stat').textContent=st.running&&!st.paused?'scanning '+(st.folder||''):'idle';}
-  $('#l-stat').classList.toggle('warn',!!m.dongle_lost);
+  $('#l-stat').classList.toggle('warn',!!m.dongle_lost);airg();
   $$('tr.r').forEach(tr=>tr.classList.toggle('playing',!!analog&&Math.abs(+tr.dataset.mhz-analog)<0.0026));
   $$('.play[data-mhz]').forEach(b=>{const on=!!analog&&Math.abs(+b.dataset.mhz-analog)<0.0026;b.classList.toggle('on',on);b.textContent=on?'■':'▶';b.title=on?'Stop':'Listen';});
   $$('.play[data-target]').forEach(b=>{const on=!!sd.alive&&sd.target===b.dataset.target;b.classList.toggle('on',on);b.textContent=on?'■':'▶';});
@@ -353,7 +356,9 @@ setInterval(tick,1000);tick();
 function isRecent(h){const n=Date.now()/1000;return h.voice_ts&&n-h.voice_ts<86400&&h.cat!=='Digital'&&h.ver!=='DIGITAL'&&h.ver!=='DATA'&&!/control channel|data only/i.test(h.name||'');}
 function bands(){const all=(D.st||{}).hits||[];$('#bands').innerHTML=BANDS.map(([b,sub])=>{const n=b==='All'?all.length:b==='Recent'?all.filter(isRecent).length:all.filter(h=>h.cat===b).length;if(!n&&b!=='All'&&b!=='Recent')return '';return `<button class="key ${band===b?'on':''}" data-band="${esc(b)}">${esc(b)}<b>${sub?esc(sub)+' · ':''}${n}</b></button>`;}).join('');}
 function modeOf(h){const m=String(h.mode||'').toLowerCase();if(m.includes('am'))return 'am';if(m.includes('wfm')||m==='wnfm')return 'wfm';if(/p25|dmr|nxdn/.test(m))return 'digital';return 'fm';}
-function mem(){
+const AIRG=[['Departures','128.8 · 127.575 · 127.0'],['Arrivals','132.8 · 133.4 · 132.475 +3'],['Towers','Pearson · Billy Bishop · ground'],['Arrivals 2','124.475 · 125.4 +2']];
+function airg(){const el=$('#airg'),m=D.meter||{},show=band==='Airport';el.style.display=show?'':'none';if(!show)return;const h=AIRG.map(([n,sub])=>{const on=!!m.playing&&m.name==='Aircraft · '+n;return `<button class="key ${on?'on':''}" data-act="${on?'stop':'airgroup'}" data-g="${n}">${on?'■':'▶'} ${n}<b>${sub} · all at once</b></button>`;}).join('');if(el._h!==h){el._h=h;el.innerHTML=h;}}
+function mem(){airg();
   const n=Date.now()/1000;let rows=((D.st||{}).hits||[]).filter(h=>band==='All'?h.cat!=='Digital':band==='Recent'?isRecent(h):h.cat===band);
   if(q)rows=rows.filter(h=>(fmt(h.mhz)+' '+h.name+' '+(h.service||'')+' '+(h.cat||'')).toLowerCase().includes(q));
   rows.sort(sortK==='mhz'?(a,b)=>a.mhz-b.mhz:band==='Recent'?(a,b)=>(b.voice_ts||0)-(a.voice_ts||0):(a,b)=>(b.heard_sort||0)-(a.heard_sort||0));
@@ -380,6 +385,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
   else if(a==='stop'){P.stop();}
   else if(a==='monitor'){let c=(band==='Recent'||band==='All')?'All':band;if(c==='FRS/GMRS')c='FRS GMRS';if(c==='Ham')c='Ham simplex';P.play(0.1,'monitor','Monitor · '+(c==='All'?'all my channels':(c==='FRS GMRS'?'FRS / GMRS - all 22 channels':c)),'&cat='+encodeURIComponent(c));}
   else if(a==='top'){P.play(0.1,'monitor','Top 20 · busiest today','&cat=Top');}
+  else if(a==='airgroup'){P.play(0.1,'monitor','Aircraft · '+b.dataset.g,'&cat='+encodeURIComponent('Air group '+b.dataset.g));}
   else if(a==='trains'){P.play(0.1,'monitor','Trains near me · Oakville Sub · Canpa · Galt · Union','&cat='+encodeURIComponent('Trains near me'));}
   else if(a==='sweep'){const st=D.st||{};if(st.running&&!st.paused){const r=await J('/api/scan?stop=1');toast(r&&r.ok?'Sweep stopped':'Could not stop the sweep');setTimeout(poll.slow,1500);return;}const c=(band==='Recent')?'All':band;const r=await J('/api/scan?cat='+encodeURIComponent(c));if(!r||r.error){toast((r&&r.error)||'Could not start the sweep');return;}toast(r.deferred?'Sweep of '+c+' starts 20 s after you stop listening':'Sweeping '+(c==='All'?'all my bands':c)+' - '+(r.bands||[]).join(' + '));setTimeout(poll.slow,3000);}
   else if(a==='chirp'){location.href='/api/chirp';}
@@ -449,7 +455,7 @@ function drawMap(){const a=D.air;if(!window.L||!a)return;const home=a.home||[43.
   const arr=(a.arrivals||[]).slice(0,30);
   $('#airlist').innerHTML=`<div class="sec">Airborne ${a.n_air??0} · arrivals</div>`+(arr.map(x=>`<div class="row"><span class="tag">${esc(x.type||'')}</span><div class="m"><b>${esc(x.callsign)}</b><span>${esc(x.from||'')} → YYZ in ${x.eta_min!=null?Math.max(0,Math.round(x.eta_min)):'?'} min${x.alt?' · '+Math.round(x.alt)+' ft':''}</span></div><span class="t">${x.freq?fmt(x.freq):''}</span></div>`).join('')||'<div class="empty">No arrivals in view.</div>');}
 function sys(){const s=D.st||{},m=D.meter||{},sd=m.sdrtrunk||{};
-  const mb=(D.meter||{}).dongle_bus||{};$('#sys').innerHTML=`<dt>Dongle</dt><dd>${(D.meter||{}).dongle_lost?'<span style="color:var(--red)">not answering</span>':'online'} · ${mb.present?(mb.where==='dock'?'<span style="color:var(--gold2)">behind the '+esc(mb.via||'dock')+'</span>':'on the Mac\'s own port'):'<span style="color:var(--red)">not on the USB bus</span>'}${mb.reenum?' · dropped and re-attached '+mb.reenum+'x since the app started':''}</dd><dt>USB path</dt><dd style="font-size:11px">${esc(mb.path||'-')}</dd><dt>USB errors (10 min)</dt><dd>${s.usb_errors??0}</dd><dt>Sweep</dt><dd>${s.running?(s.paused?'paused while listening':'running'):'stopped'} · ${esc(s.folder||'')}</dd><dt>Channels known</dt><dd>${(s.hits||[]).length}</dd><dt>SDRTrunk</dt><dd>${sd.alive?'decoding · '+esc(sd.name||''):'stopped'}</dd><dt>Receiver note</dt><dd>${esc(m.fm||'—')}</dd><dt>Address</dt><dd>${esc(location.host)}${s.ip?' · LAN '+esc(s.ip)+':'+s.port:''}</dd>`;}
+  const mb=(D.meter||{}).dongle_bus||{};$('#sys').innerHTML=`<dt>Dongle</dt><dd>${(D.meter||{}).dongle_lost?'<span style="color:var(--red)">not answering</span>':'online'} · ${mb.present?(mb.where==='dock'?'<span style="color:var(--gold2)">behind the '+esc(mb.via||'dock')+'</span>':'on the Mac\'s own port'):(mb.present===false?'<span style="color:var(--red)">not on the USB bus</span>':'USB state not reported')}${mb.reenum?' · dropped and re-attached '+mb.reenum+'x since the app started':''}</dd><dt>USB path</dt><dd style="font-size:11px">${esc(mb.path||'-')}</dd><dt>USB errors (10 min)</dt><dd>${s.usb_errors??0}</dd><dt>Sweep</dt><dd>${s.running?(s.paused?'paused while listening':'running'):'stopped'} · ${esc(s.folder||'')}</dd><dt>Channels known</dt><dd>${(s.hits||[]).length}</dd><dt>SDRTrunk</dt><dd>${sd.alive?'decoding · '+esc(sd.name||''):'stopped'}</dd><dt>Receiver note</dt><dd>${esc(m.fm||'—')}</dd><dt>Address</dt><dd>${esc(location.host)}${s.ip?' · LAN '+esc(s.ip)+':'+s.port:''}</dd>`;}
 async function feedStat(){const s=await J('/api/radiofeed');const l=$('#feedlab');if(!s||s.error){l.textContent='feed off';return;}const left=s.boost_until?Math.max(0,s.boost_until-Date.now()/1000):0;l.textContent=left>0?Math.round(left/60)+' min sharing':(s.listening?'live while listening':'start 2-hour share');$('#feedkey').classList.toggle('on',left>0);}
 
 /* ---------- polling ---------- */

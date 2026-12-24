@@ -881,7 +881,7 @@ def dongle_watch():
             if shutil.which("rtl_test") and subprocess.call(["rtl_test", "-t"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15) != 0: continue
             time.sleep(1.5)
             lp = LAST_PLAY
-            if lp and time.time() - lp.get("t", 0) < 3600 and lp.get("mhz"):
+            if lp and time.time() - lp.get("t", 0) < 12 * 3600 and lp.get("mhz"):     # (24 Dec 2026) was 1 h: a night listen ended for good at the first dropout after an hour (03:14). Stop still clears it
                 ok, msg = play_mac(lp["mhz"], lp["mode"], lp["manual"], lp["name"], lp.get("cat", "All"), resume=True)
                 if ok: DONGLE.update(lost=False, note=""); continue
             else:
@@ -2473,6 +2473,7 @@ class H(BaseHTTPRequestHandler):
                                          "name": (LAST_PLAY.get("name") or "") if abs((LAST_PLAY.get("mhz") or 0) - (m or 0)) < 0.0026 else "",      # (v219) what the channel playing on the Mac is called
                                          "auto": ses.gate.manual is None, "tones": mt["tones"], "tone_now": mt["tone_now"], "paused": True, "fm": mt["err"] or last_fm_error(),
                                          "data": mt.get("data", False), "monitor": mt.get("monitor"), "air": mt.get("air"), "feed": mt.get("feed"), "sq": mt.get("sq"),
+                                         "dongle_lost": False, "dongle_bus": dongle_bus(), "dongle_advice": dongle_advice(),      # (24 Dec 2026) also while playing: the System panel read their absence as "not on USB"
                                          "denoise_off": mt.get("denoise_off", False)}), "application/json")   # (v170) diagnostic only - never affects playback
         if u.path == "/debug":
             def sh(cmd):
