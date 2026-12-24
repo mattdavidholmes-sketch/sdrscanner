@@ -433,7 +433,12 @@ def build(extra_cc=None, enable=None, prio=None, nxdn_ok=None):
         x.append(dmr_trunked_channel(name, cc, fr, on, lst))
     en_n = (enable or {}).get("nxdn") or set()
     if nxdn_ok:                                                        # only the nightly SDRTrunk knows decodeConfigNXDN; 0.6.1 would refuse the playlist
-        for m, n in sorted(NXDN_KNOWN.items()): x.append(nxdn_channel(m, n, m in en_n))
+        # (24 Dec 2026) GO mode is not in the ISED file (railway licences are national); sdrtrunk/go_nxdn_mode.txt = M4800 | M9600 picks it. Never decoded
+        # a call as M4800 since 3 Dec (every NXDN event log empty), so M9600 is being tried.
+        try: go_mode = open(os.path.join(HERE, "sdrtrunk", "go_nxdn_mode.txt")).read().strip() or "M4800"
+        except OSError: go_mode = "M4800"
+        if go_mode not in ("M4800", "M9600"): go_mode = "M4800"
+        for m, n in sorted(NXDN_KNOWN.items()): x.append(nxdn_channel(m, n, m in en_n, go_mode))
         lic = nxdn_licensed()                                          # (3 Dec 2026) licensed NXDN channels: only the ones asked for
         for m in sorted(f for f in en_n if f not in NXDN_KNOWN):
             l, mode = lic.get(m, ("NXDN channel", "M4800"))
