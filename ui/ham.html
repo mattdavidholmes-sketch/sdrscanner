@@ -389,7 +389,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
   else if(a==='sdrt'){e.preventDefault();if(b.classList.contains('on'))P.stop();else P.digital(b.dataset.target,b.dataset.name);}
   else if(a==='clip'){e.preventDefault();playClip(b.dataset.file);}
   else if(a==='tunerow'){if(b.classList.contains('on'))P.stop();else P.play(b.dataset.mhz,b.dataset.mode||'fm',b.dataset.name);}
-  else if(a==='dscan'){e.preventDefault();const on=b.classList.contains('on');const r=await J('/api/sdrt/dmrscan?on='+(on?0:1)+'&kind='+b.dataset.kind+'&step=90');toast(r&&r.error?r.error:(on?'Scan stopped':'Scanning '+b.dataset.kind.toUpperCase()));setTimeout(poll.dig,800);}
+  else if(a==='dscan'){e.preventDefault();const on=b.classList.contains('on');const r=await J('/api/sdrt/dmrscan?on='+(on?0:1)+'&kind='+b.dataset.kind+'&step='+(b.dataset.step||90));toast(r&&r.error?r.error:(on?'Scan stopped':(b.dataset.kind==='trains'?'Scanning every rail system around Mimico':'Scanning '+b.dataset.kind.toUpperCase())));setTimeout(poll.dig,800);}
   else if(a==='dnext'){e.preventDefault();await fetch('/api/sdrt/dmrscan?next=1');setTimeout(poll.dig,800);}
   else if(a==='restart'){await fetch('/api/restart');toast('The app restarts as soon as nothing is playing');}
   else if(a==='feed'){const s=await J('/api/radiofeed');const on=s&&s.boost_until>Date.now()/1000;const r=await J('/api/radiofeed?hours='+(on?0:2));toast(r&&!r.error?(on?'2-hour share stopped':'Sharing to mattlock.ca for 2 hours'):'The mattlock.ca feed is not running');feedStat();}
@@ -416,6 +416,10 @@ function dig(){
   const sites=(d.sites||[]).filter(x=>!/Metrolinx/.test(x.site)).sort((a,b)=>(/All 4/.test(b.site)?1:0)-(/All 4/.test(a.site)?1:0));
   const mx=(d.sites||[]).filter(x=>/Metrolinx/.test(x.site));
   if(mx.length)h+='<div class="sec">GO Transit / Metrolinx · P25</div>'+mx.map(x=>{const t='p25:'+x.site;return grp(t,'Metrolinx Central','Willowbrook Yard · Union Station · GO dispatch',x.cc.map(f=>frow(f,'probe:'+(+f).toFixed(4),'Metrolinx','control channel')).join(''),cur===t);}).join('');
+  {const on=sc.on&&sc.kind==='trains';const an=!!(m.playing&&/Trains near me/i.test(m.name||''));
+   h+='<div class="sec">Trains · Mimico, Willowbrook, Union corridor</div>'
+   +`<div class="row ${on?'hot':''}"><button class="play ${on?'on':''}" data-act="dscan" data-kind="trains" data-step="60">${on?'■':PLAY}</button><div class="m"><b>All trains · digital</b><span>${on?('now on '+esc(sc.name||'')+' · window '+sc.window+'/'+sc.windows+' · '+sc.left+' s left'):'Metrolinx Central P25 · GO VHF NXDN · CN yard NXDN · CP Rail DMR · Union DMR - rotates, 60 s each (Metrolinx 3 min)'}</span></div><span class="t">${on?'ON':'▸'}</span></div>`
+   +`<div class="row ${an?'hot':''}"><button class="play ${an?'on':''}" data-act="${an?'stop':'trains'}">${an?'■':PLAY}</button><div class="m"><b>All trains · analog</b><span>CN3/CN8 Oakville Sub · CP78 Canpa · CP1/CP5 Galt · CN1 · CN4 Weston · VIA TMC · Union porters · TTR - locks on whoever talks</span></div><span class="t">${an?'ON':'▸'}</span></div>`;}
   const nx=(d.nxdn||[]).filter(t=>!t.go||/all Toronto/.test(t.name));
   if(nx.length){const on=sc.on&&sc.kind==='nxdn';h+='<div class="sec">GO rail + Toronto · NXDN</div>'+`<details class="dg"><summary><div class="row ${on?'hot':''}"><button class="play ${on?'on':''}" data-act="dscan" data-kind="nxdn">${on?'■':PLAY}</button><div class="m"><b>All Toronto NXDN</b><span>GO train dispatch first · ${nx.length} windows</span></div><span class="t">${on?'SCANNING':'▸'}</span></div></summary><div class="freqs">${nx.map(t=>`<div class="row">${pb('nxdng:'+t.mhz.map(f=>f.toFixed(4)).join(','),t.name)}<div class="m"><b>${esc(t.name)}</b><span>${t.mhz.length} channels together</span></div><span></span></div>`+t.mhz.map((f,i)=>frow(f,'nxdng:'+f.toFixed(4),(t.names||[])[i]||t.name,(t.names||[])[i]||'')).join('')).join('')}</div></details>`;}
   const dt=d.dmr_trunked||[];
