@@ -1398,6 +1398,11 @@ def dmrscan_tick():
     with DMRSCAN_LOCK:
         if not DMRSCAN["on"]: return
         if SDRT["target"] and not sdrt_running() and time.time() - SDRT["started"] > 20: DMRSCAN["on"] = False; dmrscan_persist(); v1.say("DMR scan: SDRTrunk closed - scan stopped"); return
+        cap = float(v1.dongle_policy().get("scan_max_min", 90)) * 60
+        if time.time() - DMRSCAN.get("started", time.time()) > cap:                           # (24 Dec 2026) Matt: a scan runs 90 min at most
+            kind = DMRSCAN["kind"]; DMRSCAN["on"] = False; dmrscan_persist()
+            v1.say(f"{kind.upper()} scan: {cap/60:.0f} minutes are up - rotation stopped, SDRTrunk stays on {SDRT.get('name') or 'the current system'}")
+            return
         if time.time() < DMRSCAN["slot_end"]: return
         if dmrscan_recent_call(60): DMRSCAN["slot_end"] = time.time() + 30; return          # (v143) a conversation gets 60 s of silence before we leave
         r = dmrscan_next()
@@ -1969,10 +1974,11 @@ def sweep_when_idle():
             busy = listening or SDRT["target"] or os.path.exists(SDRT_FLAG) or v1.USER_WANTS.is_set() or time.time() - v1.LAST_USER_PLAY[0] < 20
             if os.path.exists(v1.RESTART_REQ) and SDRT["target"] and SDRT.get("auto") and not DMRSCAN["on"]:   # (v140) an idle restart is waiting: an
                 v1.say("restart pending: ending the automatic SDRTrunk session"); sdrt_stop(); continue              # automatic session is not a person listening
-            if autoscan_tick(busy): idle_since = None; continue
+            auto_ok = v1.dongle_auto_ok()                                  # (24 Dec 2026) Matt: nothing automatic on the dongle unless allowed
+            if auto_ok and autoscan_tick(busy): idle_since = None; continue
             if busy: idle_since = None; continue
             rot = rotation_load()
-            if DIG_LISTEN["at"] and time.time() > DIG_LISTEN["at"] and v1.BG_STATE.get("what", "") == "":
+            if auto_ok and DIG_LISTEN["at"] and time.time() > DIG_LISTEN["at"] and v1.BG_STATE.get("what", "") == "":
                 DIG_LISTEN["at"] = 0; rot["auto_stop"] = time.time() + 5 * 60; rotation_save(rot)
                 cc = digital_carriers(); site = "West Simulcast"
                 for c in cc:                                                       # strongest carrier that belongs to a known site wins
@@ -1982,7 +1988,7 @@ def sweep_when_idle():
                 if r.get("ok"): SDRT["auto"] = True
                 if r.get("error"): rot["auto_stop"] = 0; rotation_save(rot); v1.say("digital listen: " + r["error"])
                 continue
-            if rot.get("on") and time.time() - rot.get("last", 0) > rot.get("every", 15) * 60 and v1.BG_STATE.get("what", "") == "":
+            if auto_ok and rot.get("on") and time.time() - rot.get("last", 0) > rot.get("every", 15) * 60 and v1.BG_STATE.get("what", "") == "":
                 rot["last"] = time.time(); rot["auto_stop"] = time.time() + rot.get("minutes", 3) * 60; rotation_save(rot)
                 r = sdrt_start(rot.get("target", "p25:West Simulcast"))
                 if r.get("ok"): SDRT["auto"] = True
@@ -1995,7 +2001,7 @@ def sweep_when_idle():
                 continue
             if v1.scan_running(): idle_since = None; continue
             idle_since = idle_since or time.time()
-            if time.time() - idle_since > 60 and v1.BG_STATE.get("what", "") == "":
+            if auto_ok and time.time() - idle_since > 60 and v1.BG_STATE.get("what", "") == "":
                 idle_since = None; key, cat = sweep_choice()                 # (v250) the sweep that was chosen, not always the full one
                 v1.start_scan(key, cat, "no sweep running and idle for 60 s" + ("" if key == "all" else f"; {cat} is the sweep that was chosen - All brings everything back"))
         except Exception as e:
@@ -3301,6 +3307,11 @@ class H2(v1.H):
             bank_load().pop(k, None); bank_save(); return self.send(json.dumps({"ok": True}), "application/json")
         if u.path == "/api/scan":
             q = parse_qs(u.query)
+            if q.get("stop", ["0"])[0] == "1":                                   # (24 Dec 2026) a sweep can be stopped from the page
+                PENDING_SCAN.update(cat=None, key=None)
+                for pat in ("sdr_scan.py scan", "fastscan.py"): subprocess.call(["pkill", "-f", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.call(["pkill", "-x", "rtl_power"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                v1.say("sweep: stopped from the page"); return self.send(json.dumps({"ok": True, "stopped": True}), "application/json")
             cat = q.get("cat", ["All"])[0]
             bands = v1.sdr_scan.CATEGORY_BANDS.get(cat)
             if not bands: return self.send(json.dumps({"error": f"no band set for {cat}"}), "application/json")

@@ -51,7 +51,18 @@ def scan_running():
 def pause_flag():
     f = newest_scan(); return os.path.join(f, "PAUSE") if f else os.path.join(HERE, "PAUSE")
 
-SCAN_HOURS = 5
+SCAN_HOURS = 1.5            # (24 Dec 2026) Matt: a sweep runs only when asked for, and for 90 minutes at most
+DONGLE_POLICY = os.path.join(HERE, "_state", "dongle_policy.json")
+def dongle_policy():
+    """(24 Dec 2026) Matt: "allow the dongle to be used for the specific reasons it is asked to be used for. Don't do scans unless I ask, and
+    then 90 minutes at most." {"auto": False, "scan_max_min": 90}. auto=False switches OFF every use of the dongle nobody asked for: the idle
+    sweep, the voice check / auditions, the auto-scan bank monitor, SDRTrunk rotations and the post-sweep digital listen. What a person asks
+    for (play, monitor, a sweep from a chip or key, a digital scan) still works; a queued diagnostic (diag_request.txt) is an explicit ask too."""
+    d = {"auto": False, "scan_max_min": 90}
+    try: d.update(json.load(open(DONGLE_POLICY)))
+    except Exception: pass
+    return d
+def dongle_auto_ok(): return bool(dongle_policy().get("auto"))
 _LAST_SCAN_START = {"key": None, "t": 0.0, "folder": None}
 def start_scan(bands_key, label, why=""):
     """Stop the running scan (if any) and start a new one on the given band set, in its own folder. Returns folder name.
@@ -72,7 +83,8 @@ def start_scan(bands_key, label, why=""):
     os.makedirs(os.path.join(HERE, folder), exist_ok=True)
     log = open(os.path.join(HERE, folder, "scan.log"), "a")
     env = dict(os.environ); env["PATH"] = "/opt/homebrew/bin:" + env.get("PATH", "")
-    subprocess.Popen([sys.executable, os.path.join(HERE, "sdr_scan.py"), "scan", "--hours", str(SCAN_HOURS), "--bands", bands_key, "--location", "GTA",
+    hrs = min(float(SCAN_HOURS), max(0.1, float(dongle_policy().get("scan_max_min", 90)) / 60.0))
+    subprocess.Popen([sys.executable, os.path.join(HERE, "sdr_scan.py"), "scan", "--hours", str(hrs), "--bands", bands_key, "--location", "GTA",
                       "--slice", "1" if bands_key == "all" else "3",
                       "--out", folder, "--known", os.path.join(HERE, "gta_nets_chirp.csv")], cwd=HERE, stdout=log, stderr=subprocess.STDOUT, env=env)
     _LAST_SCAN_START["folder"] = folder
@@ -2059,6 +2071,7 @@ def verify_worker():
     time.sleep(90)                                            # let the scan get going first
     while True:
         time.sleep(60)                                        # (v256) was 90: see the voice check below
+        if not dongle_auto_ok(): continue                     # (24 Dec 2026) no voice checks / auditions unless the policy allows automatic use
         try:
             with _lock: busy = _player.get("session") is not None
             if busy or os.path.exists(os.path.join(HERE, "SDRTRUNK_HAS_DONGLE")) or USER_WANTS.is_set() or time.time() - LAST_USER_PLAY[0] < 45 or not scan_running(): continue
