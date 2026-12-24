@@ -898,6 +898,37 @@ def watchdog():
             try: DONGLE["note"] = "watchdog: " + repr(e)
             except Exception: pass
 _STALLS = []
+_LISTEN = [0]                  # (24 Dec 2026) +1 for every listen a person starts and every Stop: a web listen that is getting the dongle back gives up when this moves
+def web_recover(ses, args, mine):
+    """(24 Dec 2026) Matt, on radio.mattlock.ca: every channel died after 6 s. The SDR had stalled, and only a listen on the Mac was ever brought back - a
+    listen in a browser just ended, so the stick stayed stuck and every next click died too. Same cure here: restart it over USB, same channel again.
+    Returns the new receiver, or None when the person stopped / chose something else / two minutes went by."""
+    import usb_replug as UR
+    t0 = time.time(); say(f"dongle lost while listening on the web, {args[0]:.4f} ({getattr(ses, 'err', '') or last_fm_error() or 'no data'}) - getting it back")
+    gone = lambda: _LISTEN[0] != mine or os.path.exists(os.path.join(HERE, "SDRTRUNK_HAS_DONGLE"))
+    with _lock: held = _player.get("session") is ses
+    if held: stop_player()
+    try:
+        while time.time() - t0 < 120 and not gone():
+            USER_WANTS.set()
+            if not UR.on_usb(): time.sleep(2); continue
+            try:
+                take_dongle(); _c, msg = UR.replug(); say(f"dongle: {msg}")
+                if gone(): return None
+                new = make_session_retry(*args, tries=2)
+            except Exception as e: say(f"web listen: {e}"); time.sleep(2); continue
+            if gone():
+                try: new.stop()
+                except Exception: pass
+                return None
+            if getattr(new, "alive", True) and not (getattr(new, "rtl", None) is not None and new.rtl.poll() is not None):
+                say(f"listening again on the web, {args[0]:.4f}, after {time.time() - t0:.0f} s"); return new
+            try: new.stop()
+            except Exception: pass
+            time.sleep(2)
+        return None
+    finally: USER_WANTS.clear()
+
 def _watchdog_once():
     if True:
             with _lock:
@@ -918,7 +949,7 @@ def _watchdog_once():
                     ses.feed_said = True; say(f"receiver on {_player.get('mhz')}: only {fd * 100:.0f}% of the audio arrived in the last 5 s - samples are being lost between the dongle and the app (USB, or the Mac too busy): holes or clicks in the sound come from there")
             except Exception: pass
             if ses and (stalled or not getattr(ses, "alive", True) or ses.rtl.poll() is not None):      # receiver died (dongle unplugged, etc.)
-                where = _player.get("where"); err = last_fm_error()
+                where = _player.get("where"); err = last_fm_error(); ses.died = True
                 try: stop_player()
                 except Exception: pass
                 if where == "mac" and LAST_PLAY.get("mhz"):      # (24 Dec 2026) whatever the last error line says: a listen that ended by itself comes back. "rtlsdr_write_reg failed with -4" (= no device) was not on the list, and the channel stayed silent
@@ -2425,10 +2456,12 @@ class H(BaseHTTPRequestHandler):
             voice = q.get("voice", ["1"])[0] != "0"; raw = q.get("raw", ["0"])[0] == "1"
             if not shutil.which("rtl_fm"): return self.send("rtl_fm not installed - run _launchers/setup.command", "text/plain", 500)
             if not tunable(mhz, mode): return self.send(f"{mhz} MHz is outside the dongle's range (24-1766 MHz)", "text/plain", 400)
-            USER_WANTS.set(); LAST_USER_PLAY[0] = time.time()
+            USER_WANTS.set(); LAST_USER_PLAY[0] = time.time(); _LISTEN[0] += 1; mine_no = _LISTEN[0]
+            args = (mhz, mode, manual, voice, q.get("name", [""])[0], (newest_scan() or HERE) if q.get("rec", ["1"])[0] != "0" else None, q.get("cat", ["All"])[0])
+            say(f"play on the web {mhz:.4f} MHz {mode} {args[4]}")
             try:
                 stop_player(); take_dongle()
-                ses = make_session_retry(mhz, mode, manual, voice, q.get("name", [""])[0], (newest_scan() or HERE) if q.get("rec", ["1"])[0] != "0" else None, q.get("cat", ["All"])[0])
+                ses = make_session_retry(*args)
             except Exception as e:
                 USER_WANTS.clear(); give_dongle_back(0); return self.send(f"could not start the receiver: {e}", "text/plain", 500)
             USER_WANTS.clear()
@@ -2441,7 +2474,17 @@ class H(BaseHTTPRequestHandler):
                 if not raw: chunk(wav_header())
                 while True:
                     b = ses.read(4800)
-                    if not b: break
+                    if not b:
+                        if not (getattr(ses, "err", "") or getattr(ses, "died", False)) or _LISTEN[0] != mine_no: break      # stopped by the person
+                        box = {}; th = threading.Thread(target=lambda s0=ses: box.update(new=web_recover(s0, args, mine_no)), daemon=True); th.start()
+                        try:
+                            while th.is_alive(): chunk(bytes(4800)); AUDIO_LAST[0] = time.time(); th.join(0.1)      # silence in real time keeps the connection and the player going
+                        except OSError:
+                            _LISTEN[0] += 1 if _LISTEN[0] == mine_no else 0; raise      # the listener left while the dongle was being fetched back
+                        if box.get("new") is None: break
+                        ses = box["new"]
+                        with _lock: _player.update(session=ses, mhz=mhz, since=time.time(), where="browser", gate=ses.gate, mode=mode, manual=manual)
+                        continue
                     AUDIO_LAST[0] = time.time()
                     chunk(b)
                 self.wfile.write(b"0\r\n\r\n")
@@ -2459,6 +2502,7 @@ class H(BaseHTTPRequestHandler):
             except ValueError: manual = None
             if not shutil.which("rtl_fm"): return self.send("rtl_fm not installed - run _launchers/setup.command", "text/plain", 500)
             if not shutil.which("play"): return self.send("sox 'play' not installed - run _launchers/setup.command", "text/plain", 500)
+            _LISTEN[0] += 1
             ok, msg = play_mac(mhz, mode, manual, q.get("name", [""])[0], q.get("cat", ["All"])[0])
             return self.send(msg, "text/plain", 200 if ok else 500)
         if u.path == "/meter":
@@ -2513,7 +2557,7 @@ class H(BaseHTTPRequestHandler):
             except OSError: pass
             return self.send("ok", "text/plain")
         if u.path == "/stop":
-            stop_player(); LAST_PLAY.clear(); DONGLE.update(lost=False); return self.send("ok", "text/plain")
+            _LISTEN[0] += 1; stop_player(); LAST_PLAY.clear(); DONGLE.update(lost=False); return self.send("ok", "text/plain")
         if u.path == "/mode":
             m = q.get("m", ["scan"])[0]
             if m == "scan":
