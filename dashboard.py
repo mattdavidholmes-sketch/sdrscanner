@@ -593,7 +593,10 @@ def restart_self():
     try: force = open(RESTART_REQ).read().strip() == "force"
     except Exception: force = False
     while not force:                                                   # (4 Nov) no 15-minute cap any more: a person listening is never interrupted by a restart
-        with _lock: listening = _player.get("session") is not None
+        try: force = open(RESTART_REQ).read().strip() == "force"       # (24 Dec 2026) a later "force" request is honoured by the thread already waiting
+        except Exception: pass
+        if force: break
+        with _lock: listening = _player.get("session") is not None and not DONGLE["lost"]   # (24 Dec 2026) a listen that only exists as "resume when the dongle is back" is not a person listening
         listening = listening or os.path.exists(os.path.join(HERE, "SDRTRUNK_HAS_DONGLE"))     # SDRTrunk decoding counts as listening
         listening = listening or os.path.exists(os.path.join(HERE, "DMR_SCAN_ON"))             # (v144) a DMR bank scan between two windows too
         if not listening and not USER_WANTS.is_set() and time.time() - LAST_USER_PLAY[0] > 20: break
@@ -698,6 +701,45 @@ threading.Thread(target=diag_watcher, daemon=True).start()
 # ---------------------------------------------------------------- Mac player + dongle watch (auto-resume after a USB drop)
 LAST_PLAY = {}                       # what the user last asked for on the Mac speakers
 DONGLE = {"lost": False, "since": 0, "note": "", "flat": "", "flat_since": 0}
+_USBBUS = {"t": 0, "val": {"present": False, "where": "unknown", "path": "", "reenum": 0}, "id": None, "reenum": 0, "first": time.time(), "last_seen": 0}
+def dongle_bus(max_age=4):
+    """(24 Dec 2026) Where the RTL-SDR actually is on the USB bus, from ioreg: absent / behind the Dell dock / on the Mac's own port,
+    plus how many times it has re-enumerated since the app started (a new registry id each time the link drops). Cached max_age s."""
+    now = time.time()
+    if now - _USBBUS["t"] < max_age: return _USBBUS["val"]
+    val = {"present": False, "where": "absent", "path": "", "reenum": _USBBUS["reenum"], "last_seen": _USBBUS["last_seen"]}
+    try:
+        out = subprocess.run(["ioreg", "-p", "IOUSB", "-w0"], capture_output=True, text=True, timeout=5).stdout.splitlines()
+        chain = []                                    # (depth, name) ancestors of the current line
+        for ln in out:
+            m = re.match(r"^([ |]*)\+-o (.+?)  <class [^,]+, id (0x[0-9a-f]+)", ln)
+            if not m: continue
+            depth = len(m.group(1)) // 2; name = m.group(2); rid = m.group(3)
+            chain = [c for c in chain if c[0] < depth] + [(depth, name)]
+            if re.search(r"NESDR|RTL2838|RTL-SDR|RTL28|Realtek|DVB-T", name, re.I):
+                parents = [c[1] for c in chain[:-1]]
+                dock = [p for p in parents if re.search(r"dell|dock|wd19|thunderbolt|caldigit|anker|belkin|owc", p, re.I)]
+                val.update(present=True, where="dock" if dock else "direct", path=" > ".join(parents[-2:] + [name]), via=(dock[-1] if dock else "Mac port"))
+                if _USBBUS["id"] is not None and rid != _USBBUS["id"]: _USBBUS["reenum"] += 1
+                _USBBUS["id"] = rid; _USBBUS["last_seen"] = now; val["reenum"] = _USBBUS["reenum"]; val["last_seen"] = now
+                break
+    except Exception as e: val["error"] = str(e)
+    _USBBUS.update(t=now, val=val); return val
+
+def dongle_advice():
+    """One sentence for the pages: what the dongle is doing and what to do about it."""
+    b = dongle_bus()
+    since = f"{dt.datetime.fromtimestamp(_USBBUS['first']):%H:%M}"
+    if not b.get("present"):
+        ago = f" - last seen {dt.datetime.fromtimestamp(b['last_seen']):%H:%M}" if b.get("last_seen") else ""
+        return f"the dongle is not on the USB bus at all{ago}: the port has dropped it. Unplug it and plug it back in (a port on the Mac itself is best)."
+    where = f"behind the {b.get('via', 'dock')}" if b["where"] == "dock" else "on the Mac's own port"
+    re_ = b.get("reenum", 0)
+    if DONGLE["lost"]:
+        if b["where"] == "dock":
+            return f"the dongle is on the bus {where} but stopped answering (dropped and re-attached {re_}x since {since}). The dock link is the problem - move it to a USB port on the Mac."
+        return f"the dongle is {where} but stopped answering ({re_} drops since {since}). On a direct port that points at the dongle or its cable, not the app."
+    return f"dongle online {where}" + (f" - {re_} drops since {since}" if re_ else "")
 def dongle_error(txt):
     t = (txt or "").lower()
     return any(k in t for k in ("failed to open", "no supported devices", "usb_claim", "no device", "error -", "not found") + BAD_START)
@@ -719,6 +761,17 @@ def bad_start(off):
 def tunable(mhz, mode):
     """(v136) The dongle tunes 24-1766 MHz; mode 'monitor' uses the 1.0 pseudo-frequency. Anything else is a bad request, never a play."""
     return mode == "monitor" or 24.0 <= float(mhz) <= 1766.0
+def mac_sound_env():
+    """(23 Dec 2026) Matt: "nothing on the mac mini speaker". When macOS has fallen back to the built-in speaker (headphones unplugged), the
+    player asks for the headphone jack by name instead, so it stays silent rather than using the speaker. Any other chosen output is left alone."""
+    env = dict(os.environ)
+    try:
+        j = json.loads(subprocess.run(["/usr/sbin/system_profiler", "SPAudioDataType", "-json"], capture_output=True, timeout=4).stdout)
+        cur = [d["_name"] for g in j["SPAudioDataType"] for d in g.get("_items", []) if d.get("coreaudio_default_audio_output_device") == "spaudio_yes"]
+        if cur and cur[0].endswith("Speakers") and cur[0].startswith("Mac"): env["AUDIODEV"] = "External Headphones"
+    except Exception: pass
+    return env
+
 def play_mac(mhz, mode, manual, name, cat="All", resume=False):
     if not tunable(mhz, mode): return False, f"{mhz} MHz is outside the dongle's range (24-1766 MHz)"
     # (v219) "(playing on the Mac)" is what a page calls a channel it found playing and did not start itself. Until now the page
@@ -748,13 +801,13 @@ def play_mac(mhz, mode, manual, name, cat="All", resume=False):
         try: ses.stop()
         except Exception: pass
         if dongle_error(err) or not err:
-            DONGLE.update(lost=True, since=time.time(), note=err or "rtl_fm stopped"); say(f"dongle not responding ({err or 'no data'}) - will resume {mhz:.4f} when it is back")
-            return False, f"dongle not responding ({err or 'no data'}) - reconnect it; the player retries by itself and resumes {mhz:.4f}"
+            DONGLE.update(lost=True, since=time.time(), note=err or "rtl_fm stopped"); say(f"dongle not responding ({err or 'no data'}) - {dongle_advice()} Resumes {mhz:.4f} when it answers.")
+            return False, f"{dongle_advice()} The player retries by itself and resumes {mhz:.4f}."
         give_dongle_back(0); return False, f"rtl_fm: {err}"
     DONGLE.update(lost=False, note="")
     say(f"listening on {mhz:.4f} MHz")
     def spawn_play():
-        return subprocess.Popen(["play", "-q", "--buffer", "16384", "-r", str(RATE), "-t", "raw", "-e", "s", "-b", "16", "-c", "1", "-", "gain", "-3"], stdin=subprocess.PIPE,   # -3 dB: coreaudio/rate were clipping loud airband
+        return subprocess.Popen(["play", "-q", "--buffer", "16384", "-r", str(RATE), "-t", "raw", "-e", "s", "-b", "16", "-c", "1", "-", "gain", "-3"], stdin=subprocess.PIPE, env=mac_sound_env(),   # -3 dB: coreaudio/rate were clipping loud airband
                                 stderr=open(os.path.join(HERE, "play.log"), "a"))
     pl = spawn_play(); respawns = []
     # (v254) What actually went to the Mac's sound output. Matt, 26 Nov: "Audio is an issue as far as I can tell" - and nothing in
@@ -793,6 +846,7 @@ def play_mac(mhz, mode, manual, name, cat="All", resume=False):
     with _lock: _player.update(session=ses, mhz=mhz, since=time.time(), where="mac", gate=ses.gate, play=pl, mode=mode, manual=manual, out=out)
     return True, "ok"
 
+_DROPS = []
 def dongle_watch():
     """Every 3 s while the dongle is lost: probe it (rtl_test), and when it is back put the user's last listen straight back on."""
     while True:
@@ -801,6 +855,16 @@ def dongle_watch():
             if not DONGLE["lost"]: continue
             with _lock: ses = _player.get("session")
             if ses is not None: DONGLE.update(lost=False); continue
+            if USER_WANTS.is_set(): continue
+            # (24 Dec 2026) Matt: "the dongle stops responding way too often". The stick is on USB but the last two attempts did not hold: replug it in
+            # software (usb_replug.py), at most every 20 s. Not on USB at all: nothing to restart, wait for the plug.
+            import usb_replug as UR
+            if not UR.on_usb(): DONGLE["note"] = "the SDR is not on USB - check its plug"; continue
+            now = time.time(); _DROPS[:] = [t for t in _DROPS if now - t < 90]
+            if DONGLE.get("since") and DONGLE["since"] not in _DROPS: _DROPS.append(DONGLE["since"])
+            if (len(_DROPS) >= 2 or now - DONGLE.get("since", now) > 12) and now - DONGLE.get("replug", 0) > 20:
+                DONGLE["replug"] = now; c, msg = UR.replug(); say(f"dongle: {msg}")
+                if c != 0: continue
             if USER_WANTS.is_set(): continue
             if shutil.which("rtl_test") and subprocess.call(["rtl_test", "-t"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15) != 0: continue
             time.sleep(1.5)
@@ -845,8 +909,9 @@ def _watchdog_once():
                 where = _player.get("where"); err = last_fm_error()
                 try: stop_player()
                 except Exception: pass
-                if where == "mac" and LAST_PLAY.get("mhz") and (stalled or dongle_error(err) or not err):
-                    DONGLE.update(lost=True, since=time.time(), note=err or "receiver stopped")
+                if where == "mac" and LAST_PLAY.get("mhz"):      # (24 Dec 2026) whatever the last error line says: a listen that ended by itself comes back. "rtlsdr_write_reg failed with -4" (= no device) was not on the list, and the channel stayed silent
+                    _DROPS.extend([time.time()] if "frozen" in (getattr(ses, "err", "") or "") else [])      # (24 Dec 2026) frozen samples: restart it over USB at once, a new start alone does not clear it
+                    DONGLE.update(lost=True, since=time.time(), note=err or "receiver stopped"); say(f"dongle lost while listening ({getattr(ses, 'err', '') or err or 'no data'}) - getting it back")
 threading.Thread(target=watchdog, daemon=True).start()
 
 # ---------------------------------------------------------------- data
@@ -1646,6 +1711,11 @@ YYZ_ARR = [(132.800, "am", "YYZ ARR 3"), (124.475, "am", "YYZ ARR 1"), (125.400,
 # radioreference.com/db/subcat/69789. From here it is mostly the aircraft that are heard - the controllers' transmitters are at
 # Pearson, St. Catharines and Peterborough and reach this antenna as weakly as Pearson's own do.
 TOR_CENTRE = [(132.475, "am", "CTR HAMILT"), (133.300, "am", "CTR GRIMSB"), (135.625, "am", "CTR KITCHN"), (125.775, "am", "CTR CENTRA"), (134.925, "am", "CTR OAKVIL"), (124.925, "am", "CTR E RDR"), (127.000, "am", "CTR SIMCOE"), (134.250, "am", "CTR E RDR2"), (134.575, "am", "CTR BARRIE")]
+# (24 Dec 2026) on liveatc.net's CYYZ page (read 23 Dec 2026) but not in "All airline" until now, plus the emergency channel
+AIR_EXTRA = [(118.000, "am", "YYZ TWR BK"), (119.775, "am", "CTR SPARE1"), (120.175, "am", "CTR SPARE2"), (121.500, "am", "GUARD"), (122.675, "am", "YYZ EMERG"), (122.875, "am", "YYZ APR CO")]
+# (24 Dec 2026) Aircraft groups that fit one tuning position (<= 2.0 MHz): every channel in them is received all the time, no hopping. Together they hold
+# 96 % of the airband voice seconds in monitor_opens.log (34 / 27 / 24 / 11 %).
+AIR_GROUPS = {"Air group Departures": (127.0, 128.8), "Air group Arrivals": (132.475, 134.25), "Air group Towers": (118.0, 119.775), "Air group Arrivals 2": (124.475, 125.775)}
 def yyz_arrivals():
     """Overnight Pearson combines its terminal sectors: on 11 Nov 2026 at 01:22 an inbound flight was cleared down to 3,000 ft on 128.800,
     the 'departure' frequency, and after midnight it was the only terminal channel with voice. So from 23:00 to 07:00 the departure
@@ -1702,6 +1772,8 @@ def monitor_list(cat="All", minutes=30, limit=30):
     if cat == "Solid Waste Mgmt": return [c for c in SOLID_WASTE if round(c[0], 4) not in lo]     # (v169)
     if cat == "Walkies": return [c for c in WALKIES if round(c[0], 4) not in lo]       # (v137) every licence-free handheld channel, banked or not
     if cat == "Ham simplex": return [c for c in HAM_SIMPLEX if round(c[0], 4) not in lo]       # (v259)
+    if cat in AIR_GROUPS: return [c for c in monitor_list("All airline") if AIR_GROUPS[cat][0] - 1e-6 <= c[0] <= AIR_GROUPS[cat][1] + 1e-6]
+    if cat == "FRS GMRS": return [c for c in WALKIES if c[2].startswith(("FRS ", "GMRS ")) and round(c[0], 4) not in lo]      # (23 Dec 2026) the 22 FRS/GMRS channels only
     if cat == "CB": return [c for c in CB if round(c[0], 4) not in lo]                  # (v198) all 40 CB channels, one window
     if cat == "Top": return [c for c in top_today(24) if round(c[0], 4) not in lo][:20]   # (v137) the 20 most-used voice channels of the last 24 h
     if cat.lower().startswith("follow"):                                             # Follow traffic: channels from live ADS-B (_helpers/follow_traffic.py)
@@ -1734,7 +1806,7 @@ def monitor_list(cat="All", minutes=30, limit=30):
     cand = [(m, mo, n) for _, a, m, mo, n in rows if round(m, 4) not in lo]
     if air_all:
         have = {round(c[0], 4) for c in cand}
-        more = list(yyz_arrivals()) + list(YYZ_DEP) + list(TOR_CENTRE)
+        more = list(yyz_arrivals()) + list(YYZ_DEP) + list(TOR_CENTRE) + list(AIR_EXTRA)
         try: more += [(f, "am", (v[0] if isinstance(v, (tuple, list)) else str(v)) or f"{f:.4f}") for f, v in sorted(sdr_scan.REFERENCE.items()) if 118.0 <= f < 137.0]
         except Exception: pass
         for c in more:
@@ -1834,6 +1906,7 @@ def trusted_set(chans):
         return {round(m, 4) for m, _, _ in chans if sdr_scan.reference_for(round(m, 4)) or ver.get(round(m, 4), {}).get("label") in ("VOICE", "KNOWN")}
     except Exception: return set()
 
+AIR_GAIN = "40.2"           # (24 Dec 2026) airband. Pearson's ATIS, two passes: 49.6 dB -7.6/-8.1 dB carrier-to-noise with the converter clipping, 40.2 dB -6.3/-5.5 without
 def make_session(mhz, mode, manual, voice, name, record, cat="All"):
     if mode == "monitor":
         chans = monitor_list(cat)
@@ -1841,7 +1914,8 @@ def make_session(mhz, mode, manual, voice, name, record, cat="All"):
             import channelizer as CH
             if CH.available():
                 follow = (lambda: monitor_list(cat)) if cat.lower().startswith("follow") else None
-                ch = CH.Channelizer(chans, manual, voice, "49.6", record, FM_LOG, on_heard=monitor_heard, trusted=trusted_set(chans), refresh=follow)
+                ch = CH.Channelizer(chans, manual, voice, AIR_GAIN if chans and all(108 <= c[0] < 137 for c in chans) else "49.6", record, FM_LOG, on_heard=monitor_heard, trusted=trusted_set(chans), refresh=follow)
+                ch.HOLD = 10.0          # (24 Dec 2026, was 6) Matt: "if you hear something on the scan, stop and listen"
                 try: ch.lockout = set(lockouts()); ch.HOLD = float(json.load(open(os.path.join(HERE, "scanner.json"))).get("delay", ch.HOLD))
                 except Exception: pass
                 return ch
@@ -1856,7 +1930,7 @@ def make_session(mhz, mode, manual, voice, name, record, cat="All"):
         try:
             import channelizer as CH
             if CH.available() and CH.AB is not None and CH.airband_on():
-                return CH.Channelizer([(mhz, "am", name or f"{mhz:.4f}")], manual, voice, "49.6", record, FM_LOG, on_heard=monitor_heard,
+                return CH.Channelizer([(mhz, "am", name or f"{mhz:.4f}")], manual, voice, AIR_GAIN if 108 <= mhz < 137 else "49.6", record, FM_LOG, on_heard=monitor_heard,
                                       tap_dir=TAP_DIR if os.path.exists(os.path.join(HERE, "_state", "tap.txt")) else None)
         except Exception as e:
             with open(os.path.join(HERE, "verify.log"), "a") as f: f.write(f"{dt.datetime.now():%H:%M:%S} airband receiver unavailable: {e!r}\n")
@@ -2369,7 +2443,8 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/meter":
             with _lock: ses = _player.get("session"); m = _player["mhz"]
             if not ses: return self.send(json.dumps({"playing": None, "paused": os.path.exists(pause_flag()), "fm": last_fm_error(),
-                                                       "dongle_lost": DONGLE["lost"], "dongle_note": DONGLE["note"], "resume": LAST_PLAY.get("mhz") if DONGLE["lost"] else None}), "application/json")
+                                                       "dongle_lost": DONGLE["lost"], "dongle_note": DONGLE["note"], "resume": LAST_PLAY.get("mhz") if DONGLE["lost"] else None,
+                                                       "dongle_bus": dongle_bus(), "dongle_advice": dongle_advice()}), "application/json")
             mt = ses.meter()
             with _lock: o = _player.get("out") if _player.get("where") == "mac" else None
             if o: mt["out"] = {"sound_s": round(o["sound"] / 10.0, 1), "of_s": round(o["blocks"] / 10.0, 1), "ago": (round(time.time() - o["last"], 1) if o["last"] else None), "peak": o["peak"]}   # (v254)

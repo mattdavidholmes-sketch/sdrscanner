@@ -55,6 +55,7 @@ a{color:var(--blue)}
 .smeter i.on{background:var(--seg);box-shadow:0 0 6px rgba(255,215,137,.45)}
 .smeter i.on.hi{background:var(--red);box-shadow:0 0 6px rgba(226,71,63,.5)}
 .lcd .scale{display:flex;justify-content:space-between;font-size:9.5px;letter-spacing:.14em;color:var(--dim);padding-left:26px}
+.lcd .stat.warn{white-space:normal;text-transform:none;font-family:var(--sans);font-size:12.5px;color:#ff9b94;line-height:1.3}
 .lcd .stat{font-size:11.5px;letter-spacing:.08em;color:var(--seg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:16px;text-transform:uppercase}
 .lcd .last{font-size:11.5px;letter-spacing:.04em;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lcd .last b{color:var(--ivory);font-weight:400}
@@ -328,16 +329,17 @@ function paintNow(){
   $('#l-rx').className='led '+(analog?'rx':(sd.alive?'on':''));
   $('#l-dig').className='led '+(sd.alive?'on':'');
   $('#l-scan').className='led '+(st.running&&!st.paused?'on':'');
-  $('#l-usb').className='led '+(st.dongle_lost?'err':'on');
+  const bus=m.dongle_bus||{};$('#l-usb').className='led '+(m.dongle_lost||st.dongle_lost?'err':(bus.present===false?'':'on'));$('#l-usb').parentElement.title=m.dongle_advice||'';
   const tags=[['AUTO SQL',sqAuto],['OPEN',!sqAuto],['MAC OUT',out==='mac'&&onMac],['DEVICE',!(out==='mac'&&onMac)],['SCAN PAUSED',st.paused],['LOST',st.dongle_lost]];
   $('#l-tags').innerHTML=tags.map(([t,on])=>`<span class="${on?'':'off'}">${t}</span>`).join('');
   if(analog){$('#l-freq').textContent=fmt(analog);$('#l-mode').textContent=String(m.mode||(P.cur&&P.cur.mode)||mode).toUpperCase().replace('FM','NFM').replace('WNFM','WFM');$('#l-name').textContent=m.name||(P.cur&&P.cur.name)||'';
     const o=m.out||{};smeter(m.level,m.open);
-    $('#l-stat').textContent=m.fm&&/No supported|error/i.test(m.fm)?'dongle: '+m.fm:(m.open?'RX · squelch open':(o.of_s?'squelch closed · '+Math.round(o.sound_s||0)+' s of sound in '+Math.round(o.of_s)+' s':'tuning…'));
+    $('#l-stat').textContent=m.dongle_lost?('DONGLE · '+(m.dongle_advice||m.fm||'not responding')):m.fm&&/No supported|error/i.test(m.fm)?'dongle: '+m.fm:(m.open?'RX · squelch open':(o.of_s?'squelch closed · '+Math.round(o.sound_s||0)+' s of sound in '+Math.round(o.of_s)+' s':'tuning…'));
     const i=(st.hits||[]).findIndex(h=>Math.abs(h.mhz-analog)<0.0026);$('#l-ch').textContent=i>=0?'MEM '+String(i+1).padStart(3,'0'):'VFO';}
   else if(sd.alive){$('#l-freq').textContent='DIGITAL';$('#l-mode').textContent=/nxdn/i.test(sd.target||'')?'NXDN':(/dmr/i.test(sd.target||'')?'DMR':'P25');$('#l-name').textContent=sd.name||sd.target||'SDRTrunk';smeter(sd.stream?0.6:0.2);$('#l-ch').textContent='TRUNK';
     const c=(sd.calls||[])[0];$('#l-stat').textContent=c?('last call · '+(c.label||c.to||'')+' · '+(c.t||'')):('decoding · '+ago(sd.secs)+' on');}
-  else{$('#l-freq').textContent='---.----';$('#l-name').textContent='Nothing playing';smeter(0);$('#l-ch').textContent='MEM —';$('#l-mode').textContent=mode.toUpperCase().replace('FM','NFM').replace('WNFM','WFM');if(!/tuning|error|timed/.test($('#l-stat').textContent))$('#l-stat').textContent=st.running&&!st.paused?'scanning '+(st.folder||''):'idle';}
+  else{$('#l-freq').textContent='---.----';$('#l-name').textContent='Nothing playing';smeter(0);$('#l-ch').textContent='MEM —';$('#l-mode').textContent=mode.toUpperCase().replace('FM','NFM').replace('WNFM','WFM');if(m.dongle_lost)$('#l-stat').textContent='DONGLE · '+(m.dongle_advice||'not responding');else if(!/tuning|error|timed/.test($('#l-stat').textContent))$('#l-stat').textContent=st.running&&!st.paused?'scanning '+(st.folder||''):'idle';}
+  $('#l-stat').classList.toggle('warn',!!m.dongle_lost);
   $$('tr.r').forEach(tr=>tr.classList.toggle('playing',!!analog&&Math.abs(+tr.dataset.mhz-analog)<0.0026));
   $$('.play[data-mhz]').forEach(b=>{const on=!!analog&&Math.abs(+b.dataset.mhz-analog)<0.0026;b.classList.toggle('on',on);b.textContent=on?'■':'▶';b.title=on?'Stop':'Listen';});
   $$('.play[data-target]').forEach(b=>{const on=!!sd.alive&&sd.target===b.dataset.target;b.classList.toggle('on',on);b.textContent=on?'■':'▶';});
@@ -376,7 +378,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-act]
   else if(a==='step'){const cur=parseFloat($('#vfo').value)||(P.cur&&P.cur.mhz)||146.52;const st=parseFloat($('#step').value);const v=Math.round((cur+st*(+b.dataset.d))/st)*st;$('#vfo').value=v.toFixed(4);if(P.cur)P.play(v,mode,fmt(v));}
   else if(a==='sqauto'){sqAuto=!sqAuto;localStorage.setItem('ham.sqauto',sqAuto?'1':'0');paintCtl();paintNow();if(P.cur)P.play(P.cur.mhz,P.cur.mode,P.cur.name);}
   else if(a==='stop'){P.stop();}
-  else if(a==='monitor'){const c=(band==='Recent'||band==='All')?'All':band;P.play(0.1,'monitor','Monitor · '+(c==='All'?'all my channels':c),'&cat='+encodeURIComponent(c));}
+  else if(a==='monitor'){let c=(band==='Recent'||band==='All')?'All':band;if(c==='FRS/GMRS')c='FRS GMRS';if(c==='Ham')c='Ham simplex';P.play(0.1,'monitor','Monitor · '+(c==='All'?'all my channels':(c==='FRS GMRS'?'FRS / GMRS - all 22 channels':c)),'&cat='+encodeURIComponent(c));}
   else if(a==='top'){P.play(0.1,'monitor','Top 20 · busiest today','&cat=Top');}
   else if(a==='sweep'){const c=(band==='Recent')?'All':band;const r=await J('/api/scan?cat='+encodeURIComponent(c));if(!r||r.error){toast((r&&r.error)||'Could not start the sweep');return;}toast(r.deferred?'Sweep of '+c+' starts 20 s after you stop listening':'Sweeping '+(c==='All'?'all my bands':c)+' - '+(r.bands||[]).join(' + '));setTimeout(poll.slow,3000);}
   else if(a==='chirp'){location.href='/api/chirp';}
@@ -442,7 +444,7 @@ function drawMap(){const a=D.air;if(!window.L||!a)return;const home=a.home||[43.
   const arr=(a.arrivals||[]).slice(0,30);
   $('#airlist').innerHTML=`<div class="sec">Airborne ${a.n_air??0} · arrivals</div>`+(arr.map(x=>`<div class="row"><span class="tag">${esc(x.type||'')}</span><div class="m"><b>${esc(x.callsign)}</b><span>${esc(x.from||'')} → YYZ in ${x.eta_min!=null?Math.max(0,Math.round(x.eta_min)):'?'} min${x.alt?' · '+Math.round(x.alt)+' ft':''}</span></div><span class="t">${x.freq?fmt(x.freq):''}</span></div>`).join('')||'<div class="empty">No arrivals in view.</div>');}
 function sys(){const s=D.st||{},m=D.meter||{},sd=m.sdrtrunk||{};
-  $('#sys').innerHTML=`<dt>Dongle</dt><dd>${s.dongle_lost?'<span style="color:var(--red)">disconnected from USB</span>':'online'}</dd><dt>USB errors (10 min)</dt><dd>${s.usb_errors??0}</dd><dt>Sweep</dt><dd>${s.running?(s.paused?'paused while listening':'running'):'stopped'} · ${esc(s.folder||'')}</dd><dt>Channels known</dt><dd>${(s.hits||[]).length}</dd><dt>SDRTrunk</dt><dd>${sd.alive?'decoding · '+esc(sd.name||''):'stopped'}</dd><dt>Receiver note</dt><dd>${esc(m.fm||'—')}</dd><dt>Address</dt><dd>${esc(location.host)}${s.ip?' · LAN '+esc(s.ip)+':'+s.port:''}</dd>`;}
+  const mb=(D.meter||{}).dongle_bus||{};$('#sys').innerHTML=`<dt>Dongle</dt><dd>${(D.meter||{}).dongle_lost?'<span style="color:var(--red)">not answering</span>':'online'} · ${mb.present?(mb.where==='dock'?'<span style="color:var(--gold2)">behind the '+esc(mb.via||'dock')+'</span>':'on the Mac\'s own port'):'<span style="color:var(--red)">not on the USB bus</span>'}${mb.reenum?' · dropped and re-attached '+mb.reenum+'x since the app started':''}</dd><dt>USB path</dt><dd style="font-size:11px">${esc(mb.path||'-')}</dd><dt>USB errors (10 min)</dt><dd>${s.usb_errors??0}</dd><dt>Sweep</dt><dd>${s.running?(s.paused?'paused while listening':'running'):'stopped'} · ${esc(s.folder||'')}</dd><dt>Channels known</dt><dd>${(s.hits||[]).length}</dd><dt>SDRTrunk</dt><dd>${sd.alive?'decoding · '+esc(sd.name||''):'stopped'}</dd><dt>Receiver note</dt><dd>${esc(m.fm||'—')}</dd><dt>Address</dt><dd>${esc(location.host)}${s.ip?' · LAN '+esc(s.ip)+':'+s.port:''}</dd>`;}
 async function feedStat(){const s=await J('/api/radiofeed');const l=$('#feedlab');if(!s||s.error){l.textContent='feed off';return;}const left=s.boost_until?Math.max(0,s.boost_until-Date.now()/1000):0;l.textContent=left>0?Math.round(left/60)+' min sharing':(s.listening?'live while listening':'start 2-hour share');$('#feedkey').classList.toggle('on',left>0);}
 
 /* ---------- polling ---------- */
