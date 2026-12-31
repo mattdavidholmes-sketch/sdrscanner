@@ -59,6 +59,10 @@ BANDS["uhf8"]   = ("700-806 public",   700.000, 806.000, "NFM",  6.25)
 BANDS["uhf9"]   = ("806-960",          806.000, 960.000, "NFM",  6.25)
 BANDS["l1"]     = ("960-1300 ADS-B/23cm", 960.000, 1300.000, "NFM", 25.0)
 BANDS["l2"]     = ("1300-1766",       1300.000, 1766.000, "NFM", 25.0)
+# (31 Dec 2026) Matt: "run overnight on all channels (except digital)": every analog band there is a channel in. 700 / 800 MHz is all digital trunking and stays out.
+BANDS["cb"]     = ("CB 27 MHz",       26.960, 27.410, "AM",  10.0)
+BAND_SETS["overnight"] = ["uhf", "vhf", "air", "cb"]
+SLICE_MAX = {"cb": 20}                     # seconds: 40 channels in one tuning, no reason to give it a full minute of every four
 # What the UV-32 itself can tune (receive). Anything outside is SDR-only.
 UV32_RX = [(108.0, 136.0), (136.0, 174.0), (200.0, 260.0), (350.0, 390.0), (400.0, 520.0)]
 def uv32_can_hear(mhz): return any(lo <= mhz <= hi for lo, hi in UV32_RX)
@@ -713,7 +717,7 @@ def cmd_scan(a):
         for r in range(rounds):
             print(f"Round {r+1}/{rounds}")
             for k in keys:
-                remaining = slice_s; attempts = 0
+                remaining = min(slice_s, SLICE_MAX.get(k, slice_s)); attempts = 0
                 while remaining >= 20 and attempts < 4:
                     waited = False
                     while os.path.exists(pause_flag):      # dashboard is using the dongle to play a channel

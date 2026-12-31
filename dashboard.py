@@ -63,8 +63,18 @@ def dongle_policy():
     except Exception: pass
     return d
 def dongle_auto_ok(): return bool(dongle_policy().get("auto"))
+OVERNIGHT = os.path.join(HERE, "_state", "overnight.json")
+def overnight():
+    """(31 Dec 2026) The long analog scan with its own Start / Stop on the main page: {"on": bool, "started": t, "stopped": t}. On = it runs until Stop is pressed
+    (Matt: "don't worry about a 90 minute cap"); a listen only pauses it. The other sweeps keep the 90-minute rule."""
+    try: return json.load(open(OVERNIGHT))
+    except Exception: return {"on": False, "started": 0, "stopped": 0}
+def overnight_set(**kw):
+    d = overnight(); d.update(kw); os.makedirs(os.path.dirname(OVERNIGHT), exist_ok=True); tmp = OVERNIGHT + ".tmp"
+    with open(tmp, "w") as f: json.dump(d, f)
+    os.replace(tmp, OVERNIGHT); return d
 _LAST_SCAN_START = {"key": None, "t": 0.0, "folder": None}
-def start_scan(bands_key, label, why=""):
+def start_scan(bands_key, label, why="", hours=None):
     """Stop the running scan (if any) and start a new one on the given band set, in its own folder. Returns folder name.
     (v141) The same band set asked for again within 15 s (a chip tapped three times) keeps the sweep that just started."""
     if _LAST_SCAN_START["key"] == bands_key and time.time() - _LAST_SCAN_START["t"] < 15 and scan_running():
@@ -83,9 +93,9 @@ def start_scan(bands_key, label, why=""):
     os.makedirs(os.path.join(HERE, folder), exist_ok=True)
     log = open(os.path.join(HERE, folder, "scan.log"), "a")
     env = dict(os.environ); env["PATH"] = "/opt/homebrew/bin:" + env.get("PATH", "")
-    hrs = min(float(SCAN_HOURS), max(0.1, float(dongle_policy().get("scan_max_min", 90)) / 60.0))
+    hrs = float(hours) if hours else min(float(SCAN_HOURS), max(0.1, float(dongle_policy().get("scan_max_min", 90)) / 60.0))
     subprocess.Popen([sys.executable, os.path.join(HERE, "sdr_scan.py"), "scan", "--hours", str(hrs), "--bands", bands_key, "--location", "GTA",
-                      "--slice", "1" if bands_key == "all" else "3",
+                      "--slice", "1" if bands_key in ("all", "overnight") else "3",
                       "--out", folder, "--known", os.path.join(HERE, "gta_nets_chirp.csv")], cwd=HERE, stdout=log, stderr=subprocess.STDOUT, env=env)
     _LAST_SCAN_START["folder"] = folder
     return folder
@@ -2102,7 +2112,7 @@ def verify_worker():
     time.sleep(90)                                            # let the scan get going first
     while True:
         time.sleep(60)                                        # (v256) was 90: see the voice check below
-        if not dongle_auto_ok(): continue                     # (24 Dec 2026) no voice checks / auditions unless the policy allows automatic use
+        if not dongle_auto_ok() and not overnight().get("on"): continue      # (31 Dec 2026) the overnight scan was asked for, voice checks included (silent: nothing is played). (24 Dec 2026) no voice checks / auditions unless the policy allows automatic use
         try:
             with _lock: busy = _player.get("session") is not None
             if busy or os.path.exists(os.path.join(HERE, "SDRTRUNK_HAS_DONGLE")) or USER_WANTS.is_set() or time.time() - LAST_USER_PLAY[0] < 45 or not scan_running(): continue
