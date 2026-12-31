@@ -1105,6 +1105,7 @@ def sdrt_start(target):
 # ---------------------------------------------------------------- SDRTrunk audio -> Icecast (local) -> /sdrt_audio (browser, anywhere)
 ICE = {"proc": None, "cfg": os.path.join(HERE, "sdrtrunk", "icecast.xml")}
 def icecast_bin():
+    if os.name == "nt": return "icecast"                              # (31 Dec 2026) windows/mini_icecast.py stands in for it
     for c in ("/opt/homebrew/bin/icecast", "/usr/local/bin/icecast"):
         if os.path.exists(c): return c
     return None
@@ -3054,6 +3055,9 @@ class H2(v1.H):
         if u.path in ICON_FILES:                                            # (v183) the program's icon: browser tab, iPhone / iPad home screen, installed web app
             try: return self.send(open(os.path.join(HERE, "icons", ICON_FILES[u.path][0]), "rb").read(), ICON_FILES[u.path][1])
             except OSError: return self.send("no icon", "text/plain", 404)
+        if u.path == "/pcm_player.js":                                      # (31 Dec 2026) the web player's sound engine: one continuous reader, no seams to click
+            try: return self.send(open(os.path.join(HERE, "ui", "pcm_player.js"), encoding="utf-8").read(), "text/javascript; charset=utf-8")
+            except OSError: return self.send("missing", "text/plain", 404)
         if u.path in ("/air", "/air/", "/overview", "/overview/", "/themed", "/themed/"):                                     # (24 Dec 2026) Matt: "we have 2 different SDR scanners, what is going on" - ONE app: those extra pages are gone, old tabs and bookmarks land on /
             self.send_response(302); self.send_header("Location", "/"); self.send_header("Content-Length", "0"); self.end_headers(); return
         if u.path in ("/ops", "/ops/", "/ham", "/ham/"):
@@ -3770,6 +3774,7 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
 <div class="drawer" id="drawer"><button class="close ghost" onclick="closeDrawer()">✕</button><div id="dinfo"><h3 id="dfreq">—</h3><div class="sub" id="dname"></div><div class="btns" style="margin-bottom:12px"><button class="pri" id="dplay">▶ Listen</button><button class="ghost" id="dalert" title="notify me whenever this channel is heard">🔔 Alert me</button><button class="ghost" id="dforget" title="remove this channel from the bank (it comes back if heard again)">Forget</button><button class="ghost" id="dwide" title="squelch opens on weaker audio and hangs 2.5 s on this channel (for expected transmissions)">open more</button></div><ul id="dlines"></ul><div id="dhist"></div><div id="drecs"></div></div><div id="dair" style="display:none"></div><div id="dactive" style="display:none"><h3>Active voice channels</h3><div class="sub">every channel with voice in the last 30 minutes, most active first</div><table class="alist"><thead><tr><th></th><th>MHz</th><th>Channel</th><th>Last heard</th><th>Activity 30 min</th><th>Signal</th></tr></thead><tbody id="alist"></tbody></table></div></div>
 <div class="toast" id="toast"></div>
 </div>
+<script src="/pcm_player.js"></script>
 <script>
 const $=s=>document.querySelector(s);const $$=s=>[...document.querySelectorAll(s)];
 let S={hits:[]},rowsByMhz=new Map(),sortK='heard_sort',sortDir=-1,sortT='n',filter='All',query='',mode='scan',tab='freq';
@@ -4205,37 +4210,6 @@ function sqArg(){return $('#auto').checked?'auto':$('#sq').value;}
 const onMac=['localhost','127.0.0.1'].includes(location.hostname);let outDev='auto';try{outDev=localStorage.getItem('out')||'auto';}catch(e){}if(MOBILE)outDev='browser';   /* (v160) a phone/tablet always plays through its own speaker - never the Mac's */
 function useMac(){return outDev==='mac'||(outDev==='auto'&&onMac);}
 function paintOut(){const b=$('#outsel');if(!b)return;b.value=outDev;$('#outhint').textContent=useMac()?'→ Mac speakers':'→ this device';}
-var PO={nextT:0,rate:{},m:9,tWin:0,t0:0,tLast:0,got:0,est:0,mode:0,mIn:0,gaps:0,rep:0,g0:0,low:9,t00:0};
-function playout(ctx,ab,src,kind){
- /* Queue one piece of audio (v204; speed control redone in v205 and v206).
-    Audio reaches the page in lumps (a single FM channel: up to 0.4 s at a time), and the radio's clock and this device's
-    sound clock are never exactly alike. A player that only queues pieces back to back with 0.4 s in hand runs dry and
-    leaves holes. (Until v206 the app itself also sent the silence between transmissions at 95% of real time, which
-    drained whatever was in hand in every pause; that is fixed where it was made, in channelizer.read.)
-    One second is kept in hand. The playing speed stays exactly where it is while the cushion is between 0.35 and 1.5 s -
-    lumps move the cushion around inside that band and must not move the pitch. When it leaves the band the speed is set
-    ONCE to what the source has really delivered (audio received / time passed, read at the start of a lump so the lumps do
-    not fool it, and not before 10 s have passed), a little to the side so the cushion walks back to the middle, and then
-    to the delivered speed itself and held. The speed found is remembered per kind of listen. */
- var now=ctx.currentTime,r=PO.rate[kind]||1;
- if(PO.nextT<now+0.03){if(PO.nextT>0){PO.gaps++;PO.low=0;}else{PO.rep=now;PO.g0=PO.gaps;PO.low=9;PO.t00=now;}PO.nextT=now+1.0;PO.m=9;PO.tWin=now;PO.t0=now;PO.tLast=now;PO.got=0;PO.est=0;PO.mode=0;
-  var ch=ab.getChannelData(0),k=Math.min(240,ch.length);for(var i=0;i<k;i++)ch[i]*=i/k;}
- var T=now-PO.t0;if(now-PO.tLast>0.05&&T>=10)PO.est=PO.got/T;PO.tLast=now;
- var lead=PO.nextT-now;if(lead<PO.m)PO.m=lead;
- if(now-PO.tWin>=2){var e=PO.est,m=PO.m;
-  if(e>0.9&&e<1.06){
-   if(PO.mode===0){if(m<0.35){PO.mode=-1;PO.mIn=m;r=e-0.012;}else if(m>1.5){PO.mode=1;PO.mIn=m;r=e+0.012;}}
-   else if(PO.mode===-1){if(m>0.7){PO.mode=0;r=e;}else if(m<PO.mIn-0.1){PO.mIn=m;r=Math.min(r,e-0.02);}}
-   else{if(m<1.1){PO.mode=0;r=e;}else if(m>PO.mIn+0.15){PO.mIn=m;r=Math.max(r,e+0.02);}}
-   r=Math.max(0.92,Math.min(1.04,r));PO.rate[kind]=r;}
-  PO.m=9;PO.tWin=now;}
- src.playbackRate.value=r;src.start(PO.nextT);PO.nextT+=ab.duration/r;PO.got+=ab.duration;
- /* (v228) The player's own account of the listen. Every 30 s it tells the app how many holes it had to leave in the sound,
-    the speed it plays at and the least it had in hand - the answer to "does the player leave holes" from the device
-    that played it. The app writes it to player_stats.log and puts a line in the event log when there were holes. */
- if(now-PO.t00>3&&lead<PO.low)PO.low=lead;
- if(now-PO.rep>=30){try{fetch('/api/playerstat?kind='+encodeURIComponent(kind)+'&secs='+Math.round(now-PO.t00)+'&holes='+(PO.gaps-PO.g0)+'&speed='+r.toFixed(3)+'&low='+PO.low.toFixed(2)+'&est='+PO.est.toFixed(3)).catch(function(){});}catch(e){}
-  PO.rep=now;PO.g0=PO.gaps;PO.low=9;}}
 const P={cur:null,abort:null,bytes:0,nextT:0,seq:0,err:'',sdrtOn:false,
  async sdrt(target,name,mhz){this.seq++;this.leftDig=0;if(this.abort){this.abort.abort();this.abort=null;}this.cur={mhz:+mhz||0,mode:'digital',name,where:'mac',target};this.sdrtOn=true;mode='listen';paintMode();$('#pfreq').textContent=mhz?fmt(+mhz):'P25';$('#pname').textContent=name+' · SDRTrunk · Mac speakers';$('#pstat').textContent='starting SDRTrunk…';this.paint();
   try{const r=await (await fetch('/api/sdrt/play?target='+encodeURIComponent(target))).json();if(r.error){$('#pstat').textContent=r.error;toast(r.error);this.cur=null;this.sdrtOn=false;this.paint();return;}$('#pname').textContent=r.name+' · SDRTrunk · Mac speakers';toast('SDRTrunk is decoding '+r.name);}catch(e){$('#pstat').textContent='SDRTrunk: '+e.message;}},
@@ -4254,7 +4228,7 @@ const P={cur:null,abort:null,bytes:0,nextT:0,seq:0,err:'',sdrtOn:false,
    catch(e){if(seq===this.seq){const msg=e.name==='AbortError'?'timed out waiting for the dongle - tap play again':e.message;this.err=msg;$('#pstat').textContent='Mac player error: '+msg;}}
    finally{clearTimeout(slow);clearTimeout(dead);}
    return;}
-  ensureCtx();this.abort=new AbortController();this.bytes=0;this.nextT=0;PO.nextT=0;const stat=$('#pstat');
+  ensureCtx();this.abort=new AbortController();this.bytes=0;PCMOUT.reset();const stat=$('#pstat');
   const slow=setTimeout(()=>{if(seq===this.seq)stat.textContent='still tuning… (clearing the scanner off the dongle)';},1500);
   const dead=setTimeout(()=>{if(seq===this.seq&&this.abort)this.abort.abort();},12000);
   try{const r=await fetch('/stream?raw=1&mhz='+mhz+'&mode='+md+'&sq='+SQ+'&voice='+($('#voice').checked?1:0)+'&name='+encodeURIComponent(name)+(md==='monitor'?monitorQuery():'')+'&t='+Date.now(),{signal:this.abort.signal});
@@ -4263,11 +4237,11 @@ const P={cur:null,abort:null,bytes:0,nextT:0,seq:0,err:'',sdrtOn:false,
    const rd=r.body.getReader();let carry=new Uint8Array(0);
    while(true){const {value,done}=await rd.read();if(done)break;if(seq!==this.seq)break;this.bytes+=value.length;let buf=new Uint8Array(carry.length+value.length);buf.set(carry);buf.set(value,carry.length);
     const n=Math.floor(buf.length/2);if(n<1200){carry=buf;continue;}const pcm=new Int16Array(buf.buffer,0,n);carry=buf.slice(n*2);
-    const ab=actx.createBuffer(1,n,24000);const ch=ab.getChannelData(0);for(let i=0;i<n;i++)ch[i]=pcm[i]/32768;const src=actx.createBufferSource();src.buffer=ab;src.connect(gain);
-    if(actx.state!=='running')actx.resume();playout(actx,ab,src,md);this.nextT=PO.nextT;}
+    
+    if(actx.state!=='running')actx.resume();PCMOUT.push(actx,gain,pcm,md);}
    if(seq===this.seq&&this.cur){const m=await (await fetch('/meter')).json();stat.textContent='stream ended'+(m.fm?' - rtl_fm: '+m.fm:'');this.cur=null;this.paint();}}
   catch(e){clearTimeout(slow);clearTimeout(dead);if(e.name!=='AbortError'&&seq===this.seq){stat.textContent='player error: '+e.message;this.err=e.message;}else if(e.name==='AbortError'&&seq===this.seq&&this.err===''){stat.textContent='timed out waiting for the dongle - tap play again';}}},
- stop(){this.seq++;this.cur=null;if(this.abort){this.abort.abort();this.abort=null;}$('#pfreq').textContent='—';$('#pname').textContent='Nothing playing';$('#pstat').textContent='idle';$('#lvl i').style.width='0';if(this.sdrtOn){this.sdrtOn=false;fetch('/api/sdrt/stop').catch(()=>{});}else fetch('/stop').catch(()=>{});this.paint();},
+ stop(){this.seq++;this.cur=null;PCMOUT.reset();if(this.abort){this.abort.abort();this.abort=null;}$('#pfreq').textContent='—';$('#pname').textContent='Nothing playing';$('#pstat').textContent='idle';$('#lvl i').style.width='0';if(this.sdrtOn){this.sdrtOn=false;fetch('/api/sdrt/stop').catch(()=>{});}else fetch('/stop').catch(()=>{});this.paint();},
  paint(){const c=this.cur;$$('button.play').forEach(b=>{if(!b.dataset.mhz)return;const pl=!!(c&&Math.abs(+b.dataset.mhz-c.mhz)<0.0026);b.classList.toggle('stopb',pl);
    if(b.id==='dplay')b.textContent=pl?'■ Stop':'▶ Listen';else if(b.classList.contains('rbtn')){b.classList.toggle('on',pl);}else b.textContent=pl?'■':'▶';b.title=pl?'stop':'listen';
    const tr=b.closest('tr');if(tr)tr.classList.toggle('playing',pl);const tile=b.closest('.tile');if(tile)tile.classList.toggle('playing',pl);});}

@@ -2430,9 +2430,19 @@ a{{color:var(--acc)}}@media(max-width:600px){{.clip{{grid-template-columns:1fr}}
 {sections or "<p class='sub'>Nothing recorded yet. Press play on a channel in the dashboard; each transmission that opens the squelch becomes a clip.</p>"}
 </body></html>"""
 
+def win_page(body):
+    """(31 Dec 2026) The same pages when the scanner runs on the Windows PC. Sound works as on the Mac: on the PC itself it goes to the Windows default output;
+    when Windows has no output at all (no speakers, a remote desktop without sound) that page plays it in the browser instead."""
+    if "const onMac=" in body:
+        try: import ctypes; snd = ctypes.windll.winmm.waveOutGetNumDevs() > 0
+        except Exception: snd = True
+        if not snd: body = body.replace("const onMac=", "const onMac=false&&")
+    body = re.sub(r"\b(the|this|The|This|your) Mac\b(?! mini)", r"\1 PC", body)
+    return re.sub(r"\bMac (speaker|output|player|beep|port|sound)", r"PC \1", body)
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, body, ctype="text/html; charset=utf-8", status=200):
+        if os.name == "nt" and isinstance(body, str) and ("html" in ctype or "json" in ctype or ctype.startswith("text/plain")): body = win_page(body)
         if isinstance(body, str): body = body.encode()
         # (v141) gzip anything text-like over 4 KB when the browser accepts it: /api/state went 119 KB -> ~14 KB per 2.5 s poll,
         # the page itself 137 KB -> ~32 KB. Audio and binaries are never touched.
@@ -2468,8 +2478,10 @@ class H(BaseHTTPRequestHandler):
             with _lock: _player.update(session=ses, mhz=mhz, since=time.time(), where="browser", gate=ses.gate, mode=mode, manual=manual)
             _dd = getattr(self, "_dongle_done", None)                 # (v178) the receiver is running: the one-command-at-a-time gate can open again
             if _dd: _dd()
-            self.send_response(200); self.send_header("Content-Type", "application/octet-stream" if raw else "audio/wav"); self.send_header("Cache-Control", "no-store"); self.send_header("Transfer-Encoding", "chunked"); self.end_headers()
-            def chunk(b): self.wfile.write(b"%x\r\n" % len(b) + b + b"\r\n")
+            self.send_response(200); self.send_header("Content-Type", "application/octet-stream" if raw else "audio/wav"); self.send_header("Cache-Control", "no-store"); self.end_headers()
+            # (31 Dec 2026) plain bytes until the connection closes. This server speaks HTTP/1.0, where "chunked" does not exist: browsers ignored the header and
+            # played each piece's length line ("12c0") as four samples of sound - Matt's "continuous click", ten a second, over silence and speech alike.
+            def chunk(b): self.wfile.write(b); self.wfile.flush()
             try:
                 if not raw: chunk(wav_header())
                 while True:
@@ -2487,7 +2499,6 @@ class H(BaseHTTPRequestHandler):
                         continue
                     AUDIO_LAST[0] = time.time()
                     chunk(b)
-                self.wfile.write(b"0\r\n\r\n")
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
             finally:

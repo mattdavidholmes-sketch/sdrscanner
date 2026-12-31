@@ -273,6 +273,7 @@ details.dg .freqs{padding:0 0 6px 48px;background:#101216}details.dg .freqs .row
 <div class="toast" id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="/pcm_player.js"></script>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -293,7 +294,7 @@ const BANDS=[['Recent','heard in 24 h'],['All','everything'],['Airport','118-137
 /* ---------- audio (browser output) ---------- */
 let actx=null,gain=null,nextT=0,abortS=null,seq=0;
 function ensureCtx(){if(!actx){actx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:24000});gain=actx.createGain();gain.connect(actx.destination);}gain.gain.value=(+$('#vol').value)/100;if(actx.state!=='running')actx.resume();}
-function pushPCM(pcm){const n=pcm.length;if(!n)return;const ab=actx.createBuffer(1,n,24000);const ch=ab.getChannelData(0);for(let i=0;i<n;i++)ch[i]=pcm[i]/32768;const src=actx.createBufferSource();src.buffer=ab;src.connect(gain);const now=actx.currentTime;if(nextT<now+0.25)nextT=now+0.4;if(nextT>now+2.5)nextT=now+0.6;src.start(nextT);nextT+=ab.duration;}
+function pushPCM(pcm){PCMOUT.push(actx,gain,pcm,P.cur&&P.cur.mode);}
 
 /* ---------- player ---------- */
 const P={cur:null,
@@ -308,7 +309,7 @@ const P={cur:null,
       catch(e){if(s===seq){$('#l-stat').textContent=e.name==='AbortError'?'timed out waiting for the dongle - press again':e.message;}}
       finally{clearTimeout(dead);}
       setTimeout(poll.fast,700);return;}
-    ensureCtx();abortS=new AbortController();nextT=0;
+    ensureCtx();abortS=new AbortController();PCMOUT.reset();
     const dead=setTimeout(()=>{if(s===seq&&abortS)abortS.abort();},14000);
     try{const r=await fetch('/stream?raw=1&voice=1&'+qs,{signal:abortS.signal});clearTimeout(dead);
       if(!r.ok){const t=await r.text();$('#l-stat').textContent=t||('error '+r.status);toast(t||'player error');this.cur=null;paintNow();return;}
@@ -317,7 +318,7 @@ const P={cur:null,
       if(s===seq&&this.cur){$('#l-stat').textContent='stream ended';this.cur=null;paintNow();}}
     catch(e){clearTimeout(dead);if(s===seq&&e.name!=='AbortError'){$('#l-stat').textContent='player error: '+e.message;}else if(s===seq){$('#l-stat').textContent='timed out waiting for the dongle - press again';}}
   },
-  async stop(){seq++;this.cur=null;if(abortS){abortS.abort();abortS=null;}
+  async stop(){seq++;this.cur=null;PCMOUT.reset();if(abortS){abortS.abort();abortS=null;}
     if(this.sdrt){this.sdrt=false;await fetch('/api/sdrt/stop').catch(()=>{});}else await fetch('/stop').catch(()=>{});
     paintNow();$('#l-stat').textContent='idle';setTimeout(poll.fast,600);},
   async digital(target,name){seq++;this.cur=null;if(abortS){abortS.abort();abortS=null;}this.sdrt=true;$('#l-stat').textContent='starting SDRTrunk…';
