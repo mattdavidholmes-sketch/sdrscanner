@@ -85,6 +85,7 @@ if os.name == "nt":
                     except OSError: cur = None
                     if cur != enc(v): winreg.SetValueEx(h, enc(k), 0, winreg.REG_SZ, enc(v))
             put("playback", "audio.playback.channel.count", "2")
+            put("application", "channel.auto.start.timeout", "1")          # as on the Mac: the channel starts after 1 s, not after a 10 s countdown window
             jar = os.path.join(os.path.expanduser("~"), "SDRTrunk", "jmbe", "jmbe-1.0.9.jar")
             if os.path.exists(jar): put("decoder", "path.jmbe.library.1.0.0", jar)
         except Exception: pass
