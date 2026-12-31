@@ -1212,9 +1212,37 @@ def _sdrt_start(target):
     try: icecast_ensure()
     except Exception as e: v1.say(f"icecast: {e}")
     sdrt_stereo_prefs()
+    sdrt_playlist_refresh(binp)
     SDRT["proc"] = subprocess.Popen([binp], cwd=os.path.dirname(binp), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     SDRT.update({"target": target, "name": name, "started": time.time(), "note": "starting SDRTrunk (a few seconds)"})
     return {"ok": True, "name": name, "playlist": dest}
+def sdrt_playlist_refresh(binp):
+    """(31 Dec 2026) SDRTrunk nightlies of late December keep playlists in their own database (~/SDRTrunk/db): the XML the app writes is imported ONCE, while that
+    table is empty, and never read again - every later play opened the first channel ever played (Matt, on the Windows PC: "does not play the right channel").
+    So the playlist tables are emptied before each start and SDRTrunk imports the playlist just written. Call history and settings stay. Older builds: nothing to do."""
+    home = os.path.expanduser("~/SDRTrunk/db"); db = os.path.join(home, "sdrtrunk.mv.db")
+    jars = glob.glob(os.path.join(os.path.dirname(os.path.dirname(binp)), "lib", "h2-*.jar"))
+    if not jars or not os.path.exists(db): return
+    java = os.path.join(os.path.dirname(binp), "java.exe" if os.name == "nt" else "java"); err = ""
+    for _ in range(3):
+        try:
+            p = subprocess.run([java, "-cp", jars[0], "org.h2.tools.Shell", "-url", "jdbc:h2:file:" + os.path.join(home, "sdrtrunk").replace("\\", "/"), "-user", "SA", "-password", "",
+                                "-sql", "DELETE FROM SDRTRUNK.PLAYLIST_ITEM; DELETE FROM SDRTRUNK.PLAYLIST"], capture_output=True, text=True, timeout=30)
+            err = (p.stdout + p.stderr).strip()
+            if p.returncode == 0 and "Exception" not in err and "Error" not in err: return
+        except Exception as e: err = repr(e)
+        time.sleep(1)
+    v1.say(f"SDRTrunk playlist database could not be refreshed ({err[-160:]}) - set aside, SDRTrunk makes a new one")
+    try: os.replace(db, db + ".set-aside")
+    except OSError as e: v1.say(f"SDRTrunk database: {e}")
+def sdrt_opened():
+    """What SDRTrunk itself says it opened: the lines of its log since the last start that name a playlist, a channel, a tuner or an error."""
+    try:
+        with open(os.path.expanduser("~/SDRTrunk/logs/sdrtrunk_app.log"), "rb") as f:
+            f.seek(0, 2); n = f.tell(); f.seek(max(0, n - 400000)); t = f.read().decode("utf-8", "replace")
+    except OSError: return []
+    i = t.rfind("SDRTrunk Version"); t = t[i:] if i >= 0 else t
+    return [l.strip()[:300] for l in t.splitlines() if re.search(r"playlist|channel|tuner|usb|jmbe|audio|ERROR|WARN", l, re.I) and "TileLoader" not in l][-80:]
 def sdrt_stereo_prefs():
     """(19 Dec 2026) Every SDRTrunk start: two audio channels, so two calls at once play one on the left and one on the right (Matt: "I used to
     hear multiple channels on both left and right"). The nightly keeps this as audio.playback.channel.count (it had become 1) next to the
@@ -3017,6 +3045,20 @@ def gate(handler):
 def _key_token(key):
     import hashlib; return hashlib.sha256(("sdr-scanner:" + key).encode()).hexdigest()[:32]
 
+def self_update():
+    import io, urllib.request, zipfile
+    z = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen("https://github.com/mattdavidholmes-sketch/sdrscanner/archive/refs/heads/main.zip", timeout=60).read()))
+    names = [n for n in z.namelist() if not n.endswith("/")]; root = names[0].split("/")[0] + "/"
+    if root + "dashboard2.py" not in names or z.testzip(): raise RuntimeError("incomplete download")
+    for f in ("dashboard2.py", "dashboard.py"): compile(z.read(root + f), f, "exec")      # never swap in something that cannot start
+    for n in names:
+        to = os.path.join(HERE, *n[len(root):].split("/"))
+        if not os.path.realpath(to).startswith(os.path.realpath(HERE) + os.sep): continue
+        os.makedirs(os.path.dirname(to), exist_ok=True); tmp = to + ".new"
+        with open(tmp, "wb") as f: f.write(z.read(n))
+        os.replace(tmp, to)
+    v1.say(f"updated from GitHub: {len(names)} files"); open(v1.RESTART_REQ, "w").write("force"); return len(names)
+
 class H2(v1.H):
     def do_POST(self):
         u = urlparse(self.path)
@@ -3135,6 +3177,14 @@ class H2(v1.H):
             q = parse_qs(u.query)
             try: return self.send(json.dumps(sdrt_user_start(q.get("target", ["p25:West Simulcast"])[0])), "application/json")
             except Exception as e: return self.send(json.dumps({"error": str(e)}), "application/json")
+        if u.path == "/api/sdrt/opened":                                     # (31 Dec 2026) what SDRTrunk really opened, from its own log, next to what was asked for
+            try: on = re.findall(r'<channel [^>]*name="([^"]*)"[^>]*enabled="true"', open(sdrt_playlist_path(), encoding="utf-8").read())
+            except OSError: on = []
+            return self.send(json.dumps({"asked": SDRT.get("name"), "target": SDRT.get("target"), "playlist": on, "running": sdrt_running(), "log": sdrt_opened()}), "application/json")
+        if u.path == "/api/update":                                          # (31 Dec 2026) Windows PC: fetch the current app from its own GitHub page and restart. Your lists are not in there and stay.
+            if os.name != "nt" or is_remote(self): return self.send(json.dumps({"error": "only on the Windows PC, from your own network"}), "application/json", 403)
+            try: n = self_update(); return self.send(json.dumps({"ok": True, "files": n, "note": "restarting"}), "application/json")
+            except Exception as e: return self.send(json.dumps({"error": repr(e)}), "application/json", 500)
         if u.path == "/api/sdrt/rotation":
             q = parse_qs(u.query); rot = rotation_load()
             if "on" in q: rot["on"] = q["on"][0] == "1"
