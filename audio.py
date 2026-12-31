@@ -24,6 +24,8 @@ def am_bw():
     return v if v in (8000, 12000, 16000) else RATE
 
 def rtl_cmd(mhz, mode, gain):
+    try: import channelizer as CH; gain = CH.good_gain(mhz, gain)         # (31 Dec 2026) turned down where this spot's converter overloads
+    except Exception: pass
     if mode == "wbfm": return ["rtl_fm", "-f", f"{mhz:.4f}M", "-M", "wbfm", "-s", "200k", "-r", "48000", "-g", str(gain), "-"]
     if mode == "am":                                       # (v186) -s is the pre-detection bandwidth; _state/am_bw.txt can narrow it (see am_bw)
         bw = am_bw()

@@ -10,7 +10,7 @@ what you hear, the others are still logged and recorded.
 Interface matches audio.Session / audio.Monitor: read() -> 24 kHz int16 PCM blocks, stop(), meter(), gate, mhz, rtl.
 Needs numpy + scipy (Install channelizer.command). Falls back to audio.Monitor when they are missing.
 """
-import math, os, socket, struct, subprocess, threading, time, datetime as dt
+import json, math, os, socket, struct, subprocess, threading, time, datetime as dt
 import numpy as np
 from scipy import signal
 
@@ -568,6 +568,40 @@ class Channel:
         if self.rec: self.rec.feed(b"", False)
         return None, False
 
+GAINS = (49.6, 44.5, 40.2, 36.4, 32.8, 28.0, 22.9, 19.7, 15.7, 12.5, 8.7, 3.7, 0.9)
+GAIN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_state", "band_gain.json")
+class BandGain:
+    """(31 Dec 2026) The most gain a piece of spectrum takes without overloading the converter, learned and remembered per MHz. On the Windows PC everything
+    under 175 MHz (CB, airband, VHF) filled the converter to the top at the usual 40 dB: a flat line, nothing to hear, while UHF was perfect."""
+    def __init__(self):
+        try: self.g = {k: float(v) for k, v in json.load(open(GAIN_FILE)).items()}
+        except Exception: self.g = {}
+        self.dirty = False
+    @staticmethod
+    def key(hz): return str(int(round(hz / 1e6)))
+    def get(self, hz, nominal): return min(float(nominal), self.g.get(self.key(hz), 99.0))
+    def judge(self, iq, hz, now, nominal):
+        """the gain to use from here on, given a block taken at gain `now`"""
+        clip = float(np.mean((np.abs(iq.real) > 0.985) | (np.abs(iq.imag) > 0.985))); rms = float(np.sqrt(np.mean(np.abs(iq) ** 2))); new = now
+        if clip > 0.004: new = next((x for x in GAINS if x < now - 0.5), GAINS[-1])
+        if clip > 0.05: new = next((x for x in GAINS if x < now - 7.5), GAINS[-1])
+        elif clip == 0.0 and rms < 0.07 and now < float(nominal) - 0.5: new = min(float(nominal), next((x for x in reversed(GAINS) if x > now + 0.5), GAINS[0]))
+        if new != now:
+            if new >= float(nominal) - 0.5: self.g.pop(self.key(hz), None)
+            else: self.g[self.key(hz)] = new
+            self.dirty = True
+        return new
+    def save(self):
+        if not self.dirty: return
+        try:
+            os.makedirs(os.path.dirname(GAIN_FILE), exist_ok=True); tmp = GAIN_FILE + f".{os.getpid()}"
+            with open(tmp, "w") as f: json.dump(self.g, f)
+            os.replace(tmp, GAIN_FILE); self.dirty = False
+        except OSError: pass
+def good_gain(mhz, nominal):
+    """for rtl_fm, which cannot adjust while it runs: what was learned for this frequency"""
+    return f"{BandGain().get(float(mhz) * 1e6, float(nominal)):.1f}"
+
 class RtlTcp:
     """rtl_tcp server + client socket. Commands: 1 freq, 2 rate, 3 gain mode, 4 tuner gain (tenths dB), 8 AGC."""
     def __init__(self, center_hz, gain_tenths=496, log=None):
@@ -585,6 +619,20 @@ class RtlTcp:
     def cmd(self, c, v):
         self.sock.sendall(struct.pack(">BI", c, int(v) & 0xFFFFFFFF))
     def retune(self, center_hz): self.cmd(1, int(center_hz))
+    def fit(self, center_hz, nominal, bg, flush=1, tries=6):
+        """call after a retune and its flush: turns the gain down while the converter overloads (up again, one step a visit, when there is room). Returns the gain in use."""
+        g = getattr(self, "gain_now", float(nominal))
+        for _ in range(tries):
+            new = bg.judge(self.block(), center_hz, g, nominal)
+            if new == g: break
+            up = new > g; g = self.gain_now = new; self.cmd(4, int(round(g * 10)))
+            for _ in range(flush): self.block()
+            if up: break
+        bg.save(); return g
+    def pre_gain(self, center_hz, nominal, bg):
+        g = bg.get(center_hz, nominal)
+        if abs(g - getattr(self, "gain_now", float(nominal))) > 0.05: self.cmd(4, int(round(g * 10)))
+        self.gain_now = g
     def _recv(self, n):
         buf = bytearray()
         while len(buf) < n:
@@ -669,7 +717,7 @@ class Channelizer:
         self.dead_f = {}                           # (v197) per channel: the frequency (Hz from the channel centre) of a carrier that was shut out for carrying nothing
         self.dead_miss = {}                        #        ... and visits in a row on which it was not there any more
         self.manual = manual; self.record_dir = record_dir; self.on_heard = on_heard
-        self.gain_tenths = int(round(float(gain) * 10))
+        self.gain_tenths = int(round(float(gain) * 10)); self.bg = BandGain()
         self.noise = NoiseLog(self.gain_tenths / 10.0)                                 # (v201) the window's noise floor, one line a minute
         self.log = open(log_path, "a") if log_path else None
         self.alive = True; self.err = ""; self.gi = -1; self.chans = []; self.center = 0.0; self.trusted = set(trusted)
@@ -735,8 +783,9 @@ class Channelizer:
                 if self.air: fast = True                                               # (v197) a carrier line is there or it is not: one block decides, nothing to learn
                 dwell = self.FAST_LOOK if fast else self.DWELL
                 if self.center != center:
-                    self.tcp.retune(center); self.center = center
-                    for _ in range(2 if fast else 4): self.tcp.block()                  # flush the retune transient (0.5 s: the tuner's gain ramps after a retune)
+                    self.tcp.pre_gain(center, self.gain_tenths / 10.0, self.bg); self.tcp.retune(center); self.center = center
+                    for _ in range(1 if fast else 3): self.tcp.block()                  # flush the retune transient (0.5 s: the tuner's gain ramps after a retune)
+                    self.tcp.fit(center, self.gain_tenths / 10.0, self.bg)               # (31 Dec 2026) an overloaded converter hears nothing
                 try: fm_empty_note(self.chans)                                         # (v239) the visit that just ended: what its FM channels read
                 except Exception: pass
                 self.chans = [Channel(m, mo, n, center, self.manual, self.record_dir) for m, mo, n in chans if round(m, 4) not in self.lockout] or \

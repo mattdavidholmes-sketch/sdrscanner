@@ -97,12 +97,13 @@ def main():
     t_end = time.time() + total; tcp = None; out = sys.stdout
     start = first_window(cents, lo, last_low(stdout_path() or ""))       # (v247) on from where the last slice of this band ended
     try:
-        tcp = CH.RtlTcp(cents[start], gain_tenths)
+        tcp = CH.RtlTcp(cents[start], gain_tenths); bg = CH.BandGain(); nominal = gain_tenths / 10.0
         wi = start - 1
         while not STOP and time.time() < t_end:
             wi = (wi + 1) % len(cents); center = cents[wi]
-            tcp.retune(center)
-            for _ in range(2): tcp.block()                              # flush the retune transient (0.2 s)
+            tcp.pre_gain(center, nominal, bg); tcp.retune(center)
+            tcp.block()                              # flush the retune transient (0.2 s)
+            lift = 10 ** ((nominal - tcp.fit(center, nominal, bg)) / 10)        # (31 Dec 2026) turned down where the converter overloads; the rows stay on the usual scale
             # bins inside the usable WINDOW (outer 200 kHz are the tuner's roll-off), DC bin excluded
             freqs = center + (np.fft.fftshift(np.fft.fftfreq(nfft, 1 / FS)))
             keep = (np.abs(freqs - center) <= WINDOW / 2) & (freqs >= lo) & (freqs <= hi)
@@ -119,7 +120,7 @@ def main():
                 segs = iq[:nseg * nfft].reshape(nseg, nfft) * win
                 spec = np.fft.fftshift(np.fft.fft(segs, axis=1), axes=1)
                 p = np.mean(np.abs(spec) ** 2, axis=0) / (wpow * nfft) + 1e-20
-                pw = p[idx]
+                pw = p[idx] * lift
                 acc = pw.copy() if acc is None else acc + pw; nblk += 1              # power AVERAGED over the second (peak-hold made tuner spurs look like stations)
                 if os.getppid() == 1: break                                       # the scan that started us is gone: free the dongle
                 if time.time() - t_row >= 1.0:

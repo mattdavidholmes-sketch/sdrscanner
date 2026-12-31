@@ -2010,7 +2010,10 @@ def overnight_state():
         _OVN.update(t=time.time(), sum={"active": len(act), "voice": len(voice), "new": len(new), "voice_list": [row(h) for h in voice[:60]], "new_list": [row(h) for h in new[:60]]})
     with v1._lock: listening = v1._player.get("session") is not None
     return dict(_OVN["sum"], on=bool(o.get("on")), started=t0, stopped=float(o.get("stopped") or 0), secs=int(t1 - t0), running=v1.scan_running(),
-                paused=bool(o.get("on")) and (listening or bool(SDRT["target"])), dongle_lost=v1.DONGLE["lost"] or not v1.dongle_bus().get("present", True))
+                paused=bool(o.get("on")) and (listening or bool(SDRT["target"])), dongle_lost=v1.DONGLE["lost"] or not v1.dongle_bus().get("present", True), gain=band_gain())
+def band_gain():
+    try: import channelizer as CH; return CH.BandGain().g
+    except Exception: return {}
 def overnight_tick(busy):
     """every 5 s from sweep_when_idle: the overnight scan is started again whenever it has ended (it runs in five-hour files) or died; the bank is brought up to date every 5 min."""
     if not v1.overnight().get("on"): return False
