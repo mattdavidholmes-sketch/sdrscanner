@@ -1981,7 +1981,17 @@ def autoscan_tick(busy):
     return True
 
 _OVN = {"t": 0.0, "sum": None, "bank": 0.0}
-def overnight_start():
+def overnight_forget_unproven():
+    """(31 Dec 2026) ?fresh=1: channels this scan itself added to the bank with no voice ever heard on them are taken out again (a gain change halfway had made 78 'new' ones)."""
+    t0 = float(v1.overnight().get("started") or 0); data = bank_load()
+    gone = [k for k, e in list(data.items()) if t0 and e.get("first_heard", 0) >= t0 and not e.get("voice_ts") and e.get("ver") not in ("VOICE", "KNOWN")]
+    for k in gone: data.pop(k, None)
+    if gone: bank_save()
+    v1.say(f"overnight scan: {len(gone)} unproven channels taken out of the bank"); return len(gone)
+def overnight_start(fresh=False):
+    if fresh:
+        overnight_stop("starting afresh"); time.sleep(1.5); overnight_forget_unproven()
+        _LAST = v1._LAST_SCAN_START; _LAST.update(key=None, t=0.0); _STC.update(val=None, t=0.0)
     PENDING_SCAN.update(cat=None, key=None)
     if DMRSCAN["on"]: DMRSCAN["on"] = False; dmrscan_persist()
     if SDRT["target"] or sdrt_running(): sdrt_stop()
@@ -3401,7 +3411,7 @@ class H2(v1.H):
             bank_load().pop(k, None); bank_save(); return self.send(json.dumps({"ok": True}), "application/json")
         if u.path == "/api/overnight":                                       # (31 Dec 2026) ?on=1 start, ?on=0 stop, nothing = how it is going
             on = parse_qs(u.query).get("on", [""])[0]
-            try: return self.send(json.dumps(overnight_start() if on == "1" else overnight_stop() if on == "0" else overnight_state()), "application/json")
+            try: return self.send(json.dumps(overnight_start(parse_qs(u.query).get("fresh", ["0"])[0] == "1") if on == "1" else overnight_stop() if on == "0" else overnight_state()), "application/json")
             except Exception as e: return self.send(json.dumps({"error": f"{type(e).__name__}: {e}"}), "application/json")
         if u.path == "/api/scan":
             q = parse_qs(u.query)
