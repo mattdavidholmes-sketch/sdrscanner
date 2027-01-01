@@ -4258,13 +4258,13 @@ function unlockDig(){if(DIGEL)return;try{DIGEL=new Audio();DIGEL.setAttribute('p
    itself but not through the Cloudflare tunnel (radio.mattlock.ca): the browser buffers the endless MP3 and nothing comes out, while SDRTrunk's
    own audio still plays on the PC speakers. The analog player already streams through the tunnel by reading the body with fetch(), so digital now
    does the same and feeds it to a MediaSource buffer. Falls back to the plain <audio> element where MediaSource won't take audio/mpeg (older iOS). */
-const DIG={on:false,want:false,ms:null,sb:null,q:[],ac:null,t:0,ct:-1,mse:('MediaSource' in window)&&(function(){try{return MediaSource.isTypeSupported('audio/mpeg');}catch(e){return false;}})()};
+const DIG={on:false,userOff:false,ms:null,sb:null,q:[],ac:null,t:0,ct:-1,mse:('MediaSource' in window)&&(function(){try{return MediaSource.isTypeSupported('audio/mpeg');}catch(e){return false;}})()};
 function digVol(){if(DIGEL)DIGEL.volume=+$('#vol').value;}
 function digBtn(){const b=$('#digaud');if(b)b.textContent=DIG.on?'\u25a0 Stop audio here':'\ud83d\udd0a Listen on this device';}
 function digPump(){const d=DIG;if(!d.sb||d.sb.updating||!d.q.length)return;try{d.sb.appendBuffer(d.q.shift());}catch(e){}}
 function digFallback(){const d=DIG;d.mse=false;try{DIGEL.src='/sdrt_audio?t='+Date.now();digVol();const p=DIGEL.play();if(p&&p.catch)p.catch(e=>{$('#pstat').textContent='tap to allow audio ('+e.message+')';});}catch(e){}}
 async function digStart(manual){
- const d=DIG;d.want=true;if(d.on)return true;if(!DIGEL)unlockDig();if(!DIGEL){$('#pstat').textContent='tap the screen once to allow audio';return false;}
+ const d=DIG;d.userOff=false;if(d.on)return true;if(!DIGEL)unlockDig();if(!DIGEL){$('#pstat').textContent='tap the screen once to allow audio';return false;}
  d.on=true;d.t=Date.now();d.ct=-1;d.q=[];digBtn();
  if(!d.mse){digFallback();return true;}
  try{const ms=new MediaSource();d.ms=ms;DIGEL.src=URL.createObjectURL(ms);digVol();
@@ -4279,15 +4279,15 @@ async function digStart(manual){
   });
  }catch(e){digFallback();}
  return true;}
-function digStop(keepWant){const d=DIG;if(!keepWant)d.want=false;d.on=false;if(d.ac){try{d.ac.abort();}catch(e){}d.ac=null;}d.q=[];d.sb=null;
+function digStop(){const d=DIG;d.on=false;if(d.ac){try{d.ac.abort();}catch(e){}d.ac=null;}d.q=[];d.sb=null;
  try{if(d.ms&&d.ms.readyState==='open')d.ms.endOfStream();}catch(e){}d.ms=null;
  if(DIGEL){try{DIGEL.pause();DIGEL.removeAttribute('src');DIGEL.load();}catch(e){}}digBtn();}
 function digAudio(st){const want=!!(st&&st.stream)&&!onMac;
- if(want&&!DIG.on&&DIG.want!==false)digStart(false);
- if(!want&&DIG.on)digStop(true);}
+ if(want&&!DIG.on&&!DIG.userOff)digStart();
+ if(!want&&DIG.on)digStop();}
 /* watchdog: a stall (phone sleep, SDRTrunk restart, a silent gap that ends the body) -> reconnect, as long as we still want audio */
 setInterval(()=>{const d=DIG;if(!d.on||!DIGEL)return;const ct=DIGEL.currentTime;if(ct!==d.ct){d.ct=ct;d.t=Date.now();return;}
- if(Date.now()-d.t>9000){digStop(true);if(d.want)setTimeout(()=>digStart(false),400);}},4000);
+ if(Date.now()-d.t>9000)digStop();},4000);
 $('#vol').addEventListener('input',digVol);
 /* (v163) the spectrum panel only shows while it has something live to draw; with SDRTrunk holding the dongle (or no sweep running) it was an empty black box */
 function specVis(){const w=$('#specwrap');if(!w)return;const live=!!SPEC.data&&(Date.now()-SPEC.t<150000)&&!(typeof P!=='undefined'&&P.sdrtOn);w.style.display=live?'':'none';}
@@ -4542,7 +4542,7 @@ function digCalls(st){const cd=$('#digcalls').closest('.card');if(cd.previousEle
  const n=(b.ok||0)+(b.far||0);$('#digsum').innerHTML=n+(b.enc||0)?'Last '+Math.max(1,b.mins)+' min: <b style="color:var(--acc)">'+b.ok+' heard</b>'+(b.far?' \u00b7 <b style="color:var(--warn)">'+b.far+' out of reach</b>':'')+' \u00b7 '+b.enc+' encrypted (mostly police)'+(b.far?'<br><span class="sv">Out of reach: the call was on a channel too far from the control channel for one dongle ('+b.mhz+' MHz wide). A second dongle covers those.</span>':''):'';}
 async function digHist(){const h=await (await fetch('/api/sdrt/calls?enc='+(SHOWENC?1:0))).json();$('#dighist').innerHTML=h.length?h.slice(0,80).map(c=>callRow(c,(c.day||'')+c.t)).join(''):'<tr><td colspan="4" class="empty">nothing logged yet</td></tr>';}
 $('#showenc').checked=SHOWENC;$('#showenc').onchange=e=>{SHOWENC=e.target.checked;try{localStorage.setItem('showenc',SHOWENC?'1':'0');}catch(x){}digHist();loadTG();};
-if($('#digaud'))$('#digaud').onclick=()=>{unlockDig();if(DIG.on){digStop(false);}else{digStart(true);toast('digital audio: streaming to this device');}};
+if($('#digaud'))$('#digaud').onclick=()=>{unlockDig();if(DIG.on){DIG.userOff=true;digStop();}else{DIG.userOff=false;digStart();toast('digital audio: streaming to this device');}};
 let TGF='all';async function loadTG(){try{const t=await (await fetch('/api/sdrt/talkgroups')).json();const g=['all','Fire','Paramedics','Metrolinx','City','Other','Police'],all=t.filter(a=>SHOWENC||!a.enc);$('#tgchips').innerHTML=g.map(x=>`<button class="chip${TGF===x?' on':''}" data-g="${x}">${x==='all'?'All':x} ${x==='all'?all.length:t.filter(a=>a.group===x).length}</button>`).join('');$('#tgchips').querySelectorAll('button').forEach(b=>b.onclick=()=>{TGF=b.dataset.g;loadTG();});const bar=a=>{const m=Math.max(1,...a);return a.map(v=>'▁▂▃▄▅▆▇█'[v?Math.min(7,Math.ceil(v/m*7)):0]).join('');};const rows=TGF==='all'?all:t.filter(a=>a.group===TGF);$('#tgrows').innerHTML=rows.length?rows.map(a=>`<tr style="${a.enc?'opacity:.6':''}"><td class="sv">${a.group}</td><td><b>${esc(a.name)}</b> <span class="sv">${esc(a.id)}</span>${a.enc?' <span class="sv">silent</span>':''}${a.listed===false?' <span class="tag sdr" title="heard on the air but not in the published talkgroup list">unlisted</span>':''}${a.desc?'<div class="sv tgdesc">'+esc(a.desc)+'</div>':''}</td><td>${a.calls}${a.far?'<div class="sv" style="color:var(--warn)" title="announced on a channel the dongle does not reach together with the control channel">'+a.far+' out of reach</div>':''}</td><td class="sv">${a.secs>=60?Math.round(a.secs/60)+' min':Math.round(a.secs)+' s'}</td><td class="sv" style="letter-spacing:1px">${bar(a.strip)}</td><td class="sv">${esc(a.last)}${a.clip?` <button class="ghost" data-clip="${esc(a.clip)}" title="play the last recorded call on this talkgroup">▶ last call</button>`:''}</td><td>${a.id?`<button class="ghost" data-tg="${esc(a.id)}" data-p="${a.solo?0:1}" title="${a.solo?'back to hearing everything':'hear only this talkgroup'}">${a.solo?'◉ hearing only this - hear everything':'🎯 hone in'}</button>`:''}</td></tr>`).join(''):'<tr><td colspan="7" class="empty">nothing decoded yet - press ▶ on a P25 site</td></tr>';$('#tgrows').querySelectorAll('button[data-clip]').forEach(b=>b.onclick=()=>{if(window._clipA){window._clipA.pause();}window._clipA=new Audio('/rec/'+encodeURIComponent(b.dataset.clip));window._clipA.play().catch(e=>toast('could not play: '+e.message));toast('playing '+b.dataset.clip);});$('#tgrows').querySelectorAll('button[data-tg]').forEach(b=>b.onclick=async()=>{if(!b.dataset.tg)return;const r=await (await fetch('/api/sdrt/solo?tg='+(b.dataset.p==='1'?b.dataset.tg:0))).json();toast(r.error||(b.dataset.p==='1'?'Hearing only that talkgroup':'Hearing everything again')+(r.restarted?' - SDRTrunk restarting (about 3 s)':' - applies the next time SDRTrunk starts'));loadTG();});}catch(e){}}
 async function loadUnits(){try{const u=await (await fetch('/api/sdrt/units')).json();$('#unitrows').innerHTML=u.length?u.map(x=>`<tr style="${x.enc&&!x.tgs.length?'opacity:.6':''}"><td class="sv">${esc(x.system)}</td><td><b>${esc(x.unit)}</b></td><td>${esc(x.home||'—')}</td><td class="sv">${x.tgs.map(esc).join(' · ')||(x.enc?'encrypted only':'')}</td><td>${x.calls}${x.enc?' <span class="sv">('+x.enc+' enc.)</span>':''}</td><td class="sv">${esc(x.first)} / ${esc(x.last)}</td></tr>`).join(''):'<tr><td colspan="6" class="empty">nothing decoded yet</td></tr>';}catch(e){}}
 async function dmrscanPoll(){try{const r=await (await fetch('/api/sdrt/dmrscan',{cache:'no-store'})).json();const b=$('#dmrscanbtn'),b2=$('#p25scanbtn');b.textContent=(r.on&&r.kind==='dmr')?'■ Stop DMR scan':'▶ Scan all DMR';b.classList.toggle('stopb',!!r.on&&r.kind==='dmr');const b3=$('#nxdnscanbtn');if(b3){b3.textContent=(r.on&&r.kind==='nxdn')?'■':'▶';b3.classList.toggle('stopb',!!r.on&&r.kind==='nxdn');}const b4=$('#trainscanbtn');if(b4){b4.textContent=(r.on&&r.kind==='trains')?'■':'▶';b4.classList.toggle('stopb',!!r.on&&r.kind==='trains');}b2.textContent=(r.on&&r.kind==='p25')?'■ Stop P25 scan':'▶ Scan all P25 sites';b2.classList.toggle('stopb',!!r.on&&r.kind==='p25');b.style.display=(r.on&&r.kind!=='dmr')?'none':'';b2.style.display=(r.on&&r.kind!=='p25')?'none':'';$('#dmrscannext').style.display=r.on?'':'none';
@@ -4667,12 +4667,12 @@ function useMac(){return outDev==='mac'||(outDev==='auto'&&onMac);}
 if(onMac){const _b=document.querySelector('#digaud');if(_b)_b.style.display='none';}   /* on the PC itself the audio is on the PC speakers; the button is only for remote */
 function paintOut(){const b=$('#outsel');if(!b)return;b.value=outDev;$('#outhint').textContent=useMac()?'→ Mac speakers':'→ this device';}
 const P={cur:null,abort:null,bytes:0,nextT:0,seq:0,err:'',sdrtOn:false,
- async sdrt(target,name,mhz){this.seq++;this.leftDig=0;if(this.abort){this.abort.abort();this.abort=null;}this.cur={mhz:+mhz||0,mode:'digital',name,where:'mac',target};this.sdrtOn=true;mode='listen';paintMode();$('#pfreq').textContent=mhz?fmt(+mhz):'P25';$('#pname').textContent=name+' · SDRTrunk';$('#pstat').textContent='starting SDRTrunk…';this.paint();
+ async sdrt(target,name,mhz){this.seq++;this.leftDig=0;if(this.abort){this.abort.abort();this.abort=null;}this.cur={mhz:+mhz||0,mode:'digital',name,where:'mac',target};this.sdrtOn=true;DIG.userOff=false;mode='listen';paintMode();$('#pfreq').textContent=mhz?fmt(+mhz):'P25';$('#pname').textContent=name+' · SDRTrunk';$('#pstat').textContent='starting SDRTrunk…';this.paint();
   try{const r=await (await fetch('/api/sdrt/play?target='+encodeURIComponent(target))).json();if(r.error){$('#pstat').textContent=r.error;toast(r.error);this.cur=null;this.sdrtOn=false;this.paint();return;}$('#pname').textContent=r.name+' · SDRTrunk'+(onMac?' · PC speakers':' · audio on this device');toast('SDRTrunk is decoding '+r.name);}catch(e){$('#pstat').textContent='SDRTrunk: '+e.message;}},
  isPlaying(m){return !!(this.cur&&Math.abs(this.cur.mhz-m)<0.0026);},
  label(md,name){return md==='monitor'?name:(md==='wbfm'?'FM ':md.toUpperCase()+' ')+name;},
  async play(mhz,md,name){mhz=+mhz;const SQ=(this.sqOnce!==undefined&&this.sqOnce!==null)?this.sqOnce:sqArg();this.sqOnce=null;   /* (v255) OPEN SQ hands its own squelch for that one listen; every other play goes by the squelch control */
-  if(!(mhz>0))return;if(this.cur&&!this.cur.mirror&&Math.abs(this.cur.mhz-mhz)<0.0026&&this.cur.mode===md&&Date.now()-(this.t0||0)<4000){toast('already tuning '+(name||fmt(mhz)));return;}const seq=++this.seq;this.err='';gone=0;this.t0=Date.now();if(this.sdrtOn)this.leftDig=Date.now();
+  if(!(mhz>0))return;if(this.cur&&!this.cur.mirror&&Math.abs(this.cur.mhz-mhz)<0.0026&&this.cur.mode===md&&Date.now()-(this.t0||0)<4000){toast('already tuning '+(name||fmt(mhz)));return;}const seq=++this.seq;this.err='';gone=0;this.t0=Date.now();if(this.sdrtOn){this.leftDig=Date.now();digStop();}
   if(this.abort){this.abort.abort();this.abort=null;}
   this.cur={mhz,mode:md,name,where:useMac()?'mac':'browser'};mode='listen';paintMode();
   $('#pfreq').textContent=fmt(mhz);$('#pname').textContent=this.label(md,name)+(this.cur.where==='mac'?' · Mac speakers':'');$('#pstat').textContent='tuning…';this.paint();
@@ -4697,7 +4697,7 @@ const P={cur:null,abort:null,bytes:0,nextT:0,seq:0,err:'',sdrtOn:false,
     if(actx.state!=='running')actx.resume();PCMOUT.push(actx,gain,pcm,md);}
    if(seq===this.seq&&this.cur){const m=await (await fetch('/meter')).json();stat.textContent='stream ended'+(m.fm?' - rtl_fm: '+m.fm:'');this.cur=null;this.paint();}}
   catch(e){clearTimeout(slow);clearTimeout(dead);if(e.name!=='AbortError'&&seq===this.seq){stat.textContent='player error: '+e.message;this.err=e.message;}else if(e.name==='AbortError'&&seq===this.seq&&this.err===''){stat.textContent='timed out waiting for the dongle - tap play again';}}},
- stop(){this.seq++;this.cur=null;PCMOUT.reset();if(this.abort){this.abort.abort();this.abort=null;}$('#pfreq').textContent='—';$('#pname').textContent='Nothing playing';$('#pstat').textContent='idle';$('#lvl i').style.width='0';if(this.sdrtOn){this.sdrtOn=false;fetch('/api/sdrt/stop').catch(()=>{});}else fetch('/stop').catch(()=>{});this.paint();},
+ stop(){this.seq++;this.cur=null;PCMOUT.reset();if(this.abort){this.abort.abort();this.abort=null;}$('#pfreq').textContent='—';$('#pname').textContent='Nothing playing';$('#pstat').textContent='idle';$('#lvl i').style.width='0';if(this.sdrtOn){this.sdrtOn=false;digStop();fetch('/api/sdrt/stop').catch(()=>{});}else fetch('/stop').catch(()=>{});this.paint();},
  paint(){const c=this.cur;$$('button.play').forEach(b=>{if(!b.dataset.mhz)return;const pl=!!(c&&Math.abs(+b.dataset.mhz-c.mhz)<0.0026);b.classList.toggle('stopb',pl);
    if(b.id==='dplay')b.textContent=pl?'■ Stop':'▶ Listen';else if(b.classList.contains('rbtn')){b.classList.toggle('on',pl);}else b.textContent=pl?'■':'▶';b.title=pl?'stop':'listen';
    const tr=b.closest('tr');if(tr)tr.classList.toggle('playing',pl);const tile=b.closest('.tile');if(tile)tile.classList.toggle('playing',pl);});}
@@ -4757,7 +4757,7 @@ $('#monbtn').onclick=()=>{if(P.cur&&P.cur.mode==='monitor'){P.stop();return;}QUI
 $('#quickbtn').onclick=()=>{if(P.cur&&P.cur.mode==='monitor'&&QUICK){P.stop();return;}QUICK=true;MONCAT='';P.play(1,'monitor','Quick scan: everything heard today'+(filter==='All'||filter==='UV-32 only'?'':' - '+filter));};
 let QUICK=false,MONCAT='';function monitorQuery(){return '&cat='+encodeURIComponent(MONCAT||((filter==='UV-32 only'?'All':filter)+(QUICK?'|quick':'')));}
 /* meter: the server is the source of truth - if it stopped (dongle drop, another device took over) the UI follows */
-let peak=0,gone=0;async function meter(){try{const m0=await (await fetch('/meter')).json();if(m0.sdrtrunk&&!(Date.now()-(P.leftDig||0)<20000)){const st=m0.sdrtrunk;digAudio(st);if(!P.cur||P.cur.mode!=='digital'){P.cur={mhz:0,mode:'digital',name:st.name,where:'mac',target:st.target};P.sdrtOn=true;$('#pfreq').textContent='P25';$('#pname').textContent=st.name+' · SDRTrunk · Mac speakers';P.paint();}const c0=(st.calls||[]).find(c=>(c.state||'ok')==='ok'&&!c.enc);$('#pstat').innerHTML=(st.alive&&st.secs>=15?'<b style="color:var(--acc)">DECODING</b> · ':'')+(c0?'<b title="'+esc(c0.desc||'')+'">'+esc(c0.label||c0.to||c0.ev)+'</b> '+esc(c0.t)+' · ':'')+(st.problem?'<b style="color:var(--bad,#ff5a5f)">⚠ '+esc(st.problem)+'</b> · ':esc(st.note)+' · ')+st.secs+' s';if(st.problem&&P._tp!==st.problem){P._tp=st.problem;toast(st.problem);}if(!st.problem)P._tp=null;const cl=$('#digcalls');if(cl)digCalls(st);$('#lvl i').style.width=st.alive?'100%':'0';return;}else if(P.sdrtOn&&!m0.sdrtrunk){digAudio(null);P.sdrtOn=false;P.cur=null;$('#pname').textContent='Nothing playing';$('#pstat').textContent='SDRTrunk stopped';P.paint();}}catch(e){}
+let peak=0,gone=0;async function meter(){try{const m0=await (await fetch('/meter')).json();if(!m0.sdrtrunk&&DIG.on)digStop();if(m0.sdrtrunk&&!(Date.now()-(P.leftDig||0)<20000)){const st=m0.sdrtrunk;digAudio(st);if(!P.cur||P.cur.mode!=='digital'){P.cur={mhz:0,mode:'digital',name:st.name,where:'mac',target:st.target};P.sdrtOn=true;$('#pfreq').textContent='P25';$('#pname').textContent=st.name+' · SDRTrunk · Mac speakers';P.paint();}const c0=(st.calls||[]).find(c=>(c.state||'ok')==='ok'&&!c.enc);$('#pstat').innerHTML=(st.alive&&st.secs>=15?'<b style="color:var(--acc)">DECODING</b> · ':'')+(c0?'<b title="'+esc(c0.desc||'')+'">'+esc(c0.label||c0.to||c0.ev)+'</b> '+esc(c0.t)+' · ':'')+(st.problem?'<b style="color:var(--bad,#ff5a5f)">⚠ '+esc(st.problem)+'</b> · ':esc(st.note)+' · ')+st.secs+' s';if(st.problem&&P._tp!==st.problem){P._tp=st.problem;toast(st.problem);}if(!st.problem)P._tp=null;const cl=$('#digcalls');if(cl)digCalls(st);$('#lvl i').style.width=st.alive?'100%':'0';return;}else if(P.sdrtOn&&!m0.sdrtrunk){digAudio(null);P.sdrtOn=false;P.cur=null;$('#pname').textContent='Nothing playing';$('#pstat').textContent='SDRTrunk stopped';P.paint();}}catch(e){}
 try{const m=await (await fetch('/meter',{cache:'no-store'})).json();const l=$('#lvl');
  if(!m.playing&&P.cur&&P.cur.mirror&&++gone>2){P.cur=null;P.paint();}
  if(!m.playing&&!P.cur&&!P.sdrtOn&&$('#pname').textContent!=='Nothing playing'&&!$('#pstat').textContent.startsWith('Mac player error')){$('#pfreq').textContent='—';$('#pname').textContent='Nothing playing';$('#pstat').textContent='';$('#monbtn').textContent='Monitor all';$('#monbtn').classList.remove('stopb');$('#quickbtn').classList.remove('stopb');P.paint();}
@@ -4840,5 +4840,12 @@ if __name__ == "__main__":
         if os.path.exists(os.path.expanduser("~/Library/Application Support/SDR Scanner/radio_push.json")) and subprocess.call(["pgrep", "-f", "radio_push.py"], stdout=subprocess.DEVNULL) != 0:
             subprocess.Popen([sys.executable, os.path.join(HERE, "radio_push.py")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     __import__("threading").Thread(target=_radio_feed, daemon=True).start()
+    def _warm_caches():                                    # (1 Jan 2027) build the heavy caches right after boot so the first page load after any restart is instant, not a 3 s stall
+        time.sleep(2)
+        for fn in (lambda: state_cached(3.0), calls_log, talkgroups, units_roster):
+            try: fn()
+            except Exception: pass
+            time.sleep(0.3)
+    __import__("threading").Thread(target=_warm_caches, daemon=True).start()
     try: ThreadingHTTPServer(("0.0.0.0", PORT), H2).serve_forever()
     finally: v1.stop_player()
