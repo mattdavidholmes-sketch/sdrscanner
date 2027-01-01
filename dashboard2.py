@@ -2341,7 +2341,11 @@ def snow_watch():
                 cur_code = (data.get("current") or {}).get("weather_code")
                 hr_codes = (data.get("hourly") or {}).get("weather_code") or []
                 snowing = cur_code in SNOW_CODES or any(c in SNOW_CODES for c in hr_codes)
-                if snowing:
+                # (31 Dec 2026) This start of SDRTrunk on the ROADS group was never asked for by the 24 Dec rule ("the dongle is used only for what Matt
+                # asks"), it held the receiver so the snow check could not look, and the ROADS group has never decoded a call. It now runs only with
+                # automatic use allowed AND the snow check's own "by itself when it snows" off. At snowfall the snow check looks first; SDRTrunk is
+                # started from its "Decode in SDRTrunk" key on the network that shows talk.
+                if snowing and v1.dongle_auto_ok() and not snowcheck.CHK.cfg.get("auto"):
                     with v1._lock: listening = v1._player.get("session") is not None
                     user_busy = listening or v1.USER_WANTS.is_set() or time.time() - v1.LAST_USER_PLAY[0] < 600 or (SDRT["target"] and not SDRT.get("auto"))
                     if not user_busy:
