@@ -1235,7 +1235,9 @@ def _rate_cfg():
     except Exception: return {}
 def sdrt_wide(target):
     site = (target or "")[4:] if (target or "").startswith("p25:") else ""
-    return bool(site) and not re.search("Metrolinx|PATH|direct", site) and not _rate_cfg().get("narrow")
+    if _rate_cfg().get("narrow"): return False
+    if (target or "") == "dmrt:451.5125": return True                           # Fleet Connect: its second channel (454.1625) is 2.65 MHz up, inside 2.88 but not 2.4
+    return bool(site) and not re.search("Metrolinx|PATH|direct|Works", site)
 def sdrt_rate_apply(target):
     """writes the sample rate into SDRTrunk's tuner settings; call only while SDRTrunk is closed (it saves that file itself)"""
     p = os.path.expanduser("~/SDRTrunk/configuration/tuner_configuration.json"); want = "RATE_2_880MHZ" if sdrt_wide(target) else "RATE_2_400MHZ"
