@@ -283,7 +283,30 @@ def nxdn_group_name(freqs):
         return f"{fs[0]:.4f} {n} (NXDN)"
     return f"NXDN {fs[0]:.4f}-{fs[-1]:.4f}"
 BILLY_BISHOP = {10: "Airport Ops", 20: "Ferry", 30: "Security 1", 40: "Command 1", 50: "Security 2", 80: "Fire Tac", 90: "Command 2"}
-CITY_P25_EXTRA = {81: "City Corporate Security 1", 82: "City Corporate Security 2", 90: "TCHC Training", 94: "Crisis Response Team 1",
+# (31 Dec 2026) Matt: "it shows as encrypted and that's BS". Every police talkgroup was listed as "Other talkgroup (APCO25)". Names as on RadioReference
+# sid 7995 (read 31 Dec 2026); all of them are AES-encrypted there, and so is Community Housing 83. They are named and left silent.
+POLICE = {257: "11 Division", 258: "12 Division", 259: "13 Division", 260: "14 Division", 261: "14 Division substation", 262: "11 Division tactical", 263: "12 Division tactical",
+          264: "13 Division tactical", 265: "14 Division tactical", 272: "TPS 21", 273: "22 Division", 274: "23 Division", 275: "TPS 24", 276: "22 Division tactical", 277: "23 Division tactical",
+          278: "31 Division", 279: "32 Division", 280: "33 Division", 281: "31 Division tactical", 288: "32 Division tactical", 289: "33 Division tactical", 290: "41 Division",
+          291: "42 Division", 292: "43 Division", 293: "41 Division tactical", 294: "42 Division tactical", 295: "43 Division tactical", 296: "51 Division", 297: "52 Division",
+          304: "53 Division", 305: "54 Division", 306: "55 Division", 307: "52 Division secondary", 308: "51 Division tactical", 309: "52 Division tactical", 310: "53 Division tactical",
+          311: "54 Division tactical", 312: "55 Division tactical", 313: "Highway Patrol", 320: "Traffic Services admin", 321: "Traffic Services support", 322: "Traffic Services enforcement",
+          323: "Traffic Services investigative", 324: "Marine Unit", 325: "Dog Services", 326: "Emergency Task Force", 327: "Parking Enforcement East", 328: "Parking Enforcement West",
+          329: "Public Safety Unit", 336: "Public Safety Unit admin", 337: "Mounted Unit", 338: "Fleet Services", 339: "Radio and Electronics", 340: "Video Unit", 341: "Document Services",
+          342: "Court wagons", 343: "Court officers", 344: "Old City Hall court", 345: "College Park court", 352: "Superior Court", 353: "District Court", 354: "Youth Court", 355: "West Court",
+          356: "East Court", 357: "North Court", 358: "IT Services", 359: "Internal Affairs", 360: "Forensic Identification", 361: "Homicide", 368: "Police College", 71: "TPS 71", 72: "TPS visitors",
+          73: "Queen's Park 1", 80: "Queen's Park 2", 373: "Entertainment District", 405: "TPS 405", 406: "Transit Services"}
+CITY_ENC = {83: "Community Housing special constables", 98: "Union Station security", 99: "Union Station maintenance", 100: "Union Station medics", 87: "School Board security"}
+def city_tg(tid):
+    """(name, group, always encrypted) of a talkgroup on the City's P25 system, None when nothing is published about it"""
+    try: t = int(tid)
+    except (TypeError, ValueError): return None
+    if t in FIRE: return FIRE[t], "Fire", False
+    if t in EMS: return EMS[t], "Paramedics", False
+    if t in POLICE: return "Police " + POLICE[t], "Police", True
+    if t in CITY_ENC: return CITY_ENC[t], "City", True
+    return (CITY_P25_EXTRA[t], "City", False) if t in CITY_P25_EXTRA else None
+CITY_P25_EXTRA = {84: "Community Housing building patrol", 81: "City Corporate Security 1", 82: "City Corporate Security 2", 90: "TCHC Training", 94: "Crisis Response Team 1",
                   95: "Crisis Response Team 2", 96: "Crisis Response Team 3", 97: "Crisis Response Team 4"}
 
 _LIC = {"m": None, "lic": {}}
@@ -414,6 +437,8 @@ def build(extra_cc=None, enable=None, prio=None, nxdn_ok=None):
         return None
     for tg, n in METROLINX.items():
         x.append(alias(n, go_group(tg) or "Metrolinx / GO", tg, -16744448, prio.get(tg), lst="Metrolinx"))
+    for tg, n in POLICE.items(): x.append(alias("Police " + n, "Toronto Police (encrypted)", tg, -8355712, prio.get(tg)))
+    for tg, n in CITY_ENC.items(): x.append(alias(n, "City of Toronto (encrypted)", tg, -8355712, prio.get(tg)))
     for tg, n in CITY_P25_EXTRA.items(): x.append(alias(n, "City of Toronto", tg, -8355712, prio.get(tg)))
     for tg, n in CITY_SERVICES.items():                                              # (v152) roads + winter maintenance = the SNOWTO group: highest priority, own colour
         snow = tg in SNOWTO_TGS

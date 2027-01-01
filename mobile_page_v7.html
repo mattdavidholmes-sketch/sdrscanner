@@ -207,7 +207,7 @@ async function refresh(){
  var m=await j('/meter');if(m.error){$('#st').textContent='OFFLINE';return;}
  lastMeter=m;var mo=m.monitor||{},sd=m.sdrtrunk||{};
  var el=$('#now'),st='IDLE',fq='—',nm='Pick a channel group below',sub='',airLv=null;
- if(sd.alive&&sd.target){st=sd.problem?'NO RADIO':(sd.calls&&sd.calls.length&&sd.calls[0].live?'ON A CALL':'DECODING');nm=sd.name||sd.target;sub=sd.problem?('⚠ '+sd.problem):(sd.note||'');if(sd.stream&&cur&&!DIGA)digAudio();}
+ if(sd.alive&&sd.target){st=sd.problem?'NO RADIO':(sd.calls&&sd.calls.length&&sd.calls[0].live?'ON A CALL':'DECODING');nm=sd.name||sd.target;sub=sd.problem?('⚠ '+sd.problem):(sd.note||'');if(!sd.problem){var c1=(sd.calls||[]).filter(function(c){return c.state==='ok';})[0],s1=sd.sum||{};if(c1)sub='last heard: '+c1.label+' · '+c1.t;if(s1.ok||s1.far)sub+=' · '+s1.ok+' heard'+(s1.far?', '+s1.far+' out of reach':'');}if(sd.stream&&cur&&!DIGA)digAudio();}
  else if(m.playing){
   var held=HOLDING;
   st=held?'HOLD':(m.open?'STOPPED ON':'SCANNING');

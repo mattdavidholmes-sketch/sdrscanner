@@ -113,6 +113,8 @@ class Monitor:
                 except ValueError: continue
                 if r.get("t", 0) >= cut: self.seq += 1; r["id"] = self.seq; self.rows.append(r)
         except OSError: pass
+        bad = {id(r) for i, r in enumerate(self.rows) if r["db"] < 3 or any(o is not r and abs(o["t"] - r["t"]) < 15 and o["t"] < r["t"] + r["secs"] and o["t"] + o["secs"] > r["t"] and o["db"] > r["db"] + 28 for o in self.rows[max(0, i - 6):i + 7])}
+        self.rows = [r for r in self.rows if id(r) not in bad]               # the ones logged before that check
     # ------------------------------------------------ called by the receiver (channelizer.py)
     def attach(self, ses):
         self.session = ses; ses.on_tone = self.on_tone; ses.solo = self.solo; ses.stay = self.stay; ses.watch = self
@@ -155,6 +157,8 @@ class Monitor:
             near = [(d, a) for f, a, b, d in self.recent if 0 < abs(f - k) < 0.03 and a < t1 and b > t0] + [(l["db"], l["t"]) for f, l in self.live.items() if 0 < abs(f - k) < 0.03]
             self.recent.append((k, t0, t1, db))
         if any(d > db + 6 for d, _ in near): return ""                        # the splash of a strong radio on the channel beside it
+        loud = [d for f, a, b, d in self.recent if f != k and a < t1 and b > t0] + [l["db"] for f, l in self.live.items() if f != k]
+        if db < 3 or any(d > db + 28 for d in loud): return ""                 # (31 Dec 2026) a handheld close by puts faint copies of itself on other channels
         tn = tone_of(raw); tone = tone_text(tn)
         if not voice and (secs < 0.5 or db < 8 or not self.cfg.get("novoice", True)): return tone
         row = {"t": round(t0, 1), "ch": n, "mhz": k, "secs": secs, "db": round(db), "tone": tone, "voice": bool(voice)}

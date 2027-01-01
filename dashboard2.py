@@ -1222,10 +1222,101 @@ def _sdrt_start(target):
     try: icecast_ensure()
     except Exception as e: v1.say(f"icecast: {e}")
     sdrt_stereo_prefs()
-    sdrt_playlist_refresh(binp)
+    sdrt_playlist_refresh(binp); sdrt_rate_apply(target)
     SDRT["proc"] = subprocess.Popen([binp], cwd=os.path.dirname(binp), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     SDRT.update({"target": target, "name": name, "started": time.time(), "note": "starting SDRTrunk (a few seconds)"})
     return {"ok": True, "name": name, "playlist": dest}
+# (31 Dec 2026) How much of a system the dongle reaches. Toronto's West site puts its calls on eight channels from 771.08 to 774.29, its control channel is 770.58, and
+# the receiver has to keep the control channel: at 2.4 MHz it gets four of the eight. SDRTrunk can run an RTL dongle at 2.88 MHz (98 % of it usable), which
+# adds 773.33 - the channel with the most unheard Fire / Paramedic calls. Only for the City's sites; back to 2.4 by itself when the computer or the USB port cannot keep up.
+SDRT_RATE = os.path.join(HERE, "_state", "sdrt_rate.json"); _RATE = {"key": None, "t": 0.0, "rate": 2400000.0, "tuners": 1, "drops": []}
+def _rate_cfg():
+    try: return json.load(open(SDRT_RATE))
+    except Exception: return {}
+def sdrt_wide(target):
+    site = (target or "")[4:] if (target or "").startswith("p25:") else ""
+    return bool(site) and not re.search("Metrolinx|PATH|direct", site) and not _rate_cfg().get("narrow")
+def sdrt_rate_apply(target):
+    """writes the sample rate into SDRTrunk's tuner settings; call only while SDRTrunk is closed (it saves that file itself)"""
+    p = os.path.expanduser("~/SDRTrunk/configuration/tuner_configuration.json"); want = "RATE_2_880MHZ" if sdrt_wide(target) else "RATE_2_400MHZ"
+    try:
+        d = json.load(open(p, encoding="utf-8")); ch = False
+        for t in d.get("tunerConfigurations", []):
+            if str(t.get("sampleRate", "")).startswith("RATE_") and t["sampleRate"] != want: t["sampleRate"] = want; ch = True
+        if ch:
+            with open(p + ".tmp", "w", encoding="utf-8") as f: json.dump(d, f, indent=2)
+            os.replace(p + ".tmp", p)
+    except FileNotFoundError: pass
+    except Exception as e: v1.say(f"SDRTrunk sample rate: {e!r}")
+def sdrt_tuner_info():
+    """what SDRTrunk's own log says since this start: sample rate, number of dongles, share of samples lost"""
+    if _RATE["key"] == SDRT["started"] and time.time() - _RATE["t"] < 15: return _RATE
+    if _RATE["key"] != SDRT["started"]: _RATE.update(key=SDRT["started"], rate=2880000.0 if sdrt_wide(SDRT["target"]) else 2400000.0, tuners=1, drops=[])
+    try:
+        with open(os.path.expanduser("~/SDRTrunk/logs/sdrtrunk_app.log"), "rb") as f:
+            f.seek(0, 2); n = f.tell(); f.seek(max(0, n - 400000)); t = f.read().decode("utf-8", "replace")
+        i = t.rfind("SDRTrunk Version"); t = t[i:] if i >= 0 else t
+        first = re.search(r"^(\d{8} \d{6})", t[t.find("\n") + 1:] if i >= 0 else t, re.M)
+        if first and time.mktime(time.strptime(first.group(1), "%Y%m%d %H%M%S")) > SDRT["started"] - 30:
+            r = [float(x) for x in re.findall(r"Sample Rate \[(\d+\.?\d*)\] providing", t) if float(x) > 0]
+            if r: _RATE["rate"] = r[-1]
+            _RATE["tuners"] = max(1, len(re.findall(r"Tuner: .*Added / Starting", t)))
+            _RATE["drops"] = [float(x) for x in re.findall(r"is dropping samples.*?([\d.]+)% of the sample stream", t)]
+    except (OSError, ValueError): pass
+    _RATE["t"] = time.time(); return _RATE
+def sdrt_rate_watch():
+    """back to 2.4 MHz when 2.88 loses more than 1 % of the samples twice in one session"""
+    if not SDRT["target"] or not sdrt_wide(SDRT["target"]): return
+    bad = [d for d in sdrt_tuner_info()["drops"] if d > 1.0]
+    if len(bad) < 2: return
+    json.dump({"narrow": True, "why": f"{max(bad)} % of the samples lost at 2.88 MHz", "t": time.time()}, open(SDRT_RATE, "w")); tg = SDRT["target"]
+    v1.say(f"SDRTrunk: 2.88 MHz loses samples on this computer ({max(bad)} %) - back to 2.4 MHz"); sdrt_start(tg)
+def sdrt_control():
+    """control channel of the P25 site SDRTrunk is on, None for anything else"""
+    if not (SDRT["target"] or "").startswith("p25:"): return None
+    import sdrtrunk_playlist as SP
+    s = SDRT["target"][4:]; return next((fr[0] for n, _, fr in SP.P25_SITES if n == s and len(fr) > 1), None)
+def call_far(mhz, det="", cc=None, info=None):
+    """a call that was announced on a channel the dongle cannot hold together with the control channel"""
+    if "TUNER UNAVAILABLE" in (det or ""): return True
+    if not cc or not mhz: return False
+    info = info or sdrt_tuner_info()
+    return info["tuners"] < 2 and abs(mhz - cc) + 0.0125 > info["rate"] * 0.98 / 1e6
+def is_city_p25(c): return 764 <= (c.get("mhz") or 0) <= 776 and "Metrolinx" not in (c.get("sys") or "")
+def call_state(c):
+    """"enc" / "far" / "ok" for one logged call; rows from before 31 Dec 2026 have no mark and were made at 2.4 MHz"""
+    if c.get("enc"): return "enc"
+    import sdrtrunk_playlist as SP
+    if is_city_p25(c) and (SP.city_tg(_tid(c)) or (0, 0, False))[2]: return "enc"
+    return "far" if (c["far"] if "far" in c else is_city_p25(c) and c["mhz"] > 772.95) else "ok"
+def _tid(c):
+    m = re.search(r"\((?:P:)?(\d+)[^()]*\)\s*$", c.get("to") or ""); return m.group(1) if m else ""
+_CL = {"m": None, "v": []}
+def calls_log():
+    """the call log, read again only when it changed (it was parsed from disk on every poll of the Digital tab)"""
+    try: m = os.path.getmtime(CALLS_FILE)
+    except OSError: return []
+    if _CL["m"] != m:
+        try: _CL.update(v=json.load(open(CALLS_FILE)), m=m)
+        except Exception: return _CL["v"]
+    return _CL["v"]
+def call_ts(c, now=None):
+    """time of a logged call in seconds (the log has no year)"""
+    now = now or dt.datetime.now(); M = {k: i + 1 for i, k in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split())}
+    try: mo, d = c["day"].split(); h, mi, s = c["t"].split(":"); x = dt.datetime(now.year, M[mo], int(d), int(h), int(mi), int(s))
+    except (KeyError, ValueError): return 0.0
+    return (x.replace(year=now.year - 1) if (x - now).days >= 1 else x).timestamp()
+def call_sum(secs=1800):
+    """what became of the calls of the last half hour on the P25 system that is on"""
+    now = time.time(); n = {"ok": 0, "far": 0, "enc": 0}; lab = {}
+    for c in reversed(calls_log()[-2500:]):
+        t = call_ts(c)
+        if t < now - secs: break
+        if t < SDRT["started"] - 5 and SDRT["target"]: break
+        s = call_state(c); n[s] += 1
+        if s == "far": k = call_label(c)["grp"] or "other"; lab[k] = lab.get(k, 0) + 1
+    i = sdrt_tuner_info() if SDRT["target"] else _RATE
+    return dict(n, far_by=lab, mhz=round(i["rate"] / 1e6, 2), tuners=i["tuners"], mins=round(min(secs, max(0, now - SDRT["started"]) if SDRT["target"] else secs) / 60))
 def sdrt_playlist_refresh(binp):
     """(31 Dec 2026) SDRTrunk nightlies of late December keep playlists in their own database (~/SDRTrunk/db): the XML the app writes is imported ONCE, while that
     table is empty, and never read again - every later play opened the first channel ever played (Matt, on the Windows PC: "does not play the right channel").
@@ -1388,23 +1479,27 @@ def dmr_windows():
     out.sort(key=_rank)                                                        # (v152) roads first, the airport windows last
     return out
 def dmrscan_recent_call(secs=20):
-    """True when SDRTrunk logged a voice call in the last `secs` seconds (the slot is extended rather than cut mid-conversation)."""
+    """True when SDRTrunk logged a voice call in the last `secs` seconds (the slot is extended rather than cut mid-conversation).
+    (31 Dec 2026) Only calls that can be heard: police traffic on the City system never pauses."""
     try:
         now = dt.datetime.now()
-        for c in sdrt_calls(5):
+        for c in [c for c in sdrt_calls(40) if call_state(c) == "ok"][:5]:
             h, m, sec = (int(x) for x in c["t"].split(":"))
             age = (now - now.replace(hour=h, minute=m, second=sec)).total_seconds()
             if 0 <= age <= secs: return True
     except Exception: pass
     return False
+DMRSCAN_QUIET = {}
 def dmrscan_next():
     """Hop to the next window (called under DMRSCAN_LOCK)."""
     n = len(DMRSCAN["windows"])
     if not n: return {"error": "no DMR channels known yet - run the UHF sweep first"}
-    DMRSCAN["i"] = (DMRSCAN["i"] + 1) % n; w = DMRSCAN["windows"][DMRSCAN["i"]]
+    if 0 <= DMRSCAN["i"] < n and DMRSCAN.get("w0"):                             # a window that had nothing twice in a row gets half a slot until it has something again
+        k = DMRSCAN["windows"][DMRSCAN["i"]]["target"]; got = any(call_state(c) != "enc" for c in sdrt_calls(40)); DMRSCAN_QUIET[k] = 0 if got else DMRSCAN_QUIET.get(k, 0) + 1
+    DMRSCAN["i"] = (DMRSCAN["i"] + 1) % n; w = DMRSCAN["windows"][DMRSCAN["i"]]; DMRSCAN["w0"] = time.time()
     if SDRT["target"]: sdrt_stop(handback=False)
     r = sdrt_start(w["target"])
-    if r.get("ok"): SDRT["auto"] = False; DMRSCAN["slot_end"] = time.time() + DMRSCAN["step"] * w.get("mult", 1); DMRSCAN["hops"] += 1; dmrscan_persist(); v1.say(f"{DMRSCAN['kind'].upper()} scan: window {DMRSCAN['i']+1}/{n} {w['name']} ({w['mhz'][0]:.4f}-{w['mhz'][-1]:.4f})")
+    if r.get("ok"): SDRT["auto"] = False; DMRSCAN["slot_end"] = time.time() + max(45, DMRSCAN["step"] * w.get("mult", 1) * (0.5 if DMRSCAN_QUIET.get(w["target"], 0) >= 2 else 1)); DMRSCAN["hops"] += 1; dmrscan_persist(); v1.say(f"{DMRSCAN['kind'].upper()} scan: window {DMRSCAN['i']+1}/{n} {w['name']} ({w['mhz'][0]:.4f}-{w['mhz'][-1]:.4f})")
     return r
 def dmrscan_start(step=90, kind="dmr"):
     with DMRSCAN_LOCK:
@@ -1446,7 +1541,10 @@ def dmrscan_tick():
             v1.say(f"{kind.upper()} scan: {cap/60:.0f} minutes are up - rotation stopped, SDRTrunk stays on {SDRT.get('name') or 'the current system'}")
             return
         if time.time() < DMRSCAN["slot_end"]: return
-        if dmrscan_recent_call(60): DMRSCAN["slot_end"] = time.time() + 30; return          # (v143) a conversation gets 60 s of silence before we leave
+        # (31 Dec 2026) "All digital" stood on the West site for 40 minutes: a city's Fire and Paramedics are never silent for a minute. At most three slots, then on
+        w = DMRSCAN["windows"][DMRSCAN["i"]] if 0 <= DMRSCAN["i"] < len(DMRSCAN["windows"]) else {}
+        over = len(DMRSCAN["windows"]) > 1 and time.time() - (DMRSCAN.get("w0") or 0) > 3 * DMRSCAN["step"] * (1 if w.get("mult", 1) > 1 and DMRSCAN["kind"] == "all" else w.get("mult", 1)) + 20
+        if not over and dmrscan_recent_call(60): DMRSCAN["slot_end"] = time.time() + 30; return          # (v143) a conversation gets 60 s of silence before we leave
         r = dmrscan_next()
         if r.get("error"): DMRSCAN["on"] = False; dmrscan_persist(); v1.say("DMR scan: " + r["error"])
 
@@ -1758,28 +1856,32 @@ def dmr_tgs():
 def call_label(c):
     """(v192) A decoded call as the page should show it: the talkgroup's current name and what it is. {"label", "desc", "listed"}.
     Metrolinx talkgroups come from the table in sdrtrunk_playlist.py (name corrected by id, so old log lines read right too)."""
-    to = c.get("to") or ""; m = re.search(r"\((\d+)\)\s*$", to); tid = m.group(1) if m else ""
-    nm = re.sub(r"\s*\(\d+\)\s*$", "", to).strip("[] ")
+    to = c.get("to") or ""; tid = _tid(c); st = call_state(c)
+    nm = re.sub(r"\s*\((?:P:)?\d+[^()]*\)\s*$", "", to).strip("[] ")
     try:
         import sdrtrunk_playlist as SP
+        if is_city_p25(c):
+            k = SP.city_tg(tid)
+            return {"label": f"{k[0]} ({tid})" if k else f"Unlisted talkgroup ({tid})" if tid else to, "desc": "" if k else "not in the published list of the City system", "listed": bool(k), "sys": "City", "grp": k[1] if k else "Other", "state": st}
         info = SP.metrolinx_info(tid, nm, c.get("sys", "")) if tid else None
     except Exception: info = None
-    if info: return {"label": f"{info['name']} ({tid})", "desc": info["desc"], "listed": info["listed"], "sys": "Metrolinx"}
-    return {"label": to, "desc": "", "listed": True, "sys": ""}
+    if info: return {"label": f"{info['name']} ({tid})", "desc": info["desc"], "listed": info["listed"], "sys": "Metrolinx", "grp": "Metrolinx", "state": st}
+    return {"label": to, "desc": "", "listed": True, "sys": "", "grp": "", "state": st}
 def calls_log_update():
     """Persist every decoded call (deduped) so the Digital tab shows what the system carried, even after SDRTrunk stops."""
     try:
         cur = sdrt_calls(60)
         if not cur: return
-        try: log = json.load(open(CALLS_FILE))
-        except Exception: log = []
+        log = list(calls_log())
         seen = {(c["t"], c["to"], c["from"]) for c in log}
         day = dt.datetime.now().strftime("%b %d ")
         for c in cur:
             if (c["t"], c["to"], c["from"]) in seen: continue
             c = dict(c); c["day"] = day; log.append(c)
-        log = log[-4000:]
-        json.dump(log, open(CALLS_FILE, "w"))
+        if len(log) != len(calls_log()):                                        # (31 Dec 2026) written only when there is a new call, and in one piece
+            log = log[-4000:]
+            with open(CALLS_FILE + ".tmp", "w") as f: json.dump(log, f)
+            os.replace(CALLS_FILE + ".tmp", CALLS_FILE)
         # a clear voice call = the site was heard: stamp the bank so Last heard / Activity reflect P25 too
         try:
             import sdrtrunk_playlist as SP
@@ -2101,18 +2203,16 @@ def digital_scan_go(cat):
     return r
 def digital_summary(t0, t1):
     """the calls SDRTrunk decoded between two moments: how many, in the clear, on how many talkgroups, the latest"""
-    try: log = json.load(open(CALLS_FILE))
-    except Exception: log = []
-    now = dt.datetime.now(); got = []
+    log = calls_log(); now = dt.datetime.now(); got = []
     for c in log:
         try:
-            d = dt.datetime.strptime(f"{now.year} {c['day'].strip()} {c['t']}", "%Y %b %d %H:%M:%S"); d = d.replace(year=now.year - 1) if d > now + dt.timedelta(days=1) else d
-            if t0 - 2 <= d.timestamp() <= t1 + 60: got.append((d.timestamp(), c))
+            d = call_ts(c, now)
+            if t0 - 2 <= d <= t1 + 60: got.append((d, c))
         except (KeyError, ValueError): pass
-    clear = [(t, c) for t, c in got if not c.get("enc")]; seen = {}
+    clear = [(t, c) for t, c in got if call_state(c) == "ok"]; far = sum(call_state(c) == "far" for _, c in got); seen = {}
     for t, c in clear: seen[c["to"]] = (t, c)
     lst = [{"mhz": c.get("mhz") or 0, "name": call_label(c)["label"], "mode": "digital", "t": t} for t, c in sorted(seen.values(), key=lambda x: -x[0])[:60]]
-    return {"active": len({c["to"] for _, c in got}), "voice": len(clear), "new": 0, "voice_list": lst, "new_list": [], "calls": len(got), "enc": len(got) - len(clear), "groups": len(seen)}
+    return {"active": len({c["to"] for _, c in got}), "voice": len(clear), "new": 0, "voice_list": lst, "new_list": [], "calls": len(got), "enc": len(got) - len(clear) - far, "far": far, "groups": len(seen)}
 def scan_key(cat): return ("overnight", "Full") if cat in ("", "All") else (_sweep_key(cat), cat)
 def overnight_start(fresh=False, cat="All"):
     if cat != "All" and cat not in v1.sdr_scan.CATEGORY_BANDS and cat not in SCAN_RANGES and cat not in SCAN_DIGITAL: raise ValueError(f"no section called {cat}")
@@ -2268,6 +2368,7 @@ def sdrt_watcher():
     while True:
         time.sleep(2)
         try:
+            sdrt_rate_watch()
             if _AUTO_RETRY["pending"]:                            # (v170) tuner_problem() queued a same-target relaunch - dongle confirmed still on USB
                 _AUTO_RETRY["pending"] = False
                 tgt, was_auto = _AUTO_RETRY["target"], SDRT.get("auto")
@@ -2375,7 +2476,7 @@ def sdrt_calls(n=12):
 def _sdrt_calls(n=12):
     """Latest decoded calls from SDRTrunk's call-event logs (~/SDRTrunk/event_logs/*_call_events.log) since this listen started."""
     import csv
-    out = []
+    out = []; cc = sdrt_control(); info = sdrt_tuner_info() if cc else None
     try:
         files = sorted(glob.glob(os.path.expanduser("~/SDRTrunk/event_logs/*call_events*.log")), key=os.path.getmtime, reverse=True)[:12]   # a DMR window = one log per channel
         for f in files:
@@ -2388,13 +2489,14 @@ def _sdrt_calls(n=12):
                 ev = r[3]; to = r[5].strip(); dur = r[1]
                 if "call" not in ev.lower() or "data" in ev.lower(): continue     # only voice calls: no registrations, affiliations, data
                 enc = "ncrypted" in ev or "ENCRYPT" in r[9]
-                if enc and not to.startswith("["): to = f"Police (encrypted) {to}".strip()
+                if enc and not to.startswith("[") and sysn != "City": to = f"Police (encrypted) {to}".strip()
                 try:                                                              # (11 Dec 2026) 0.6.1 logs FREQUENCY in Hz, the nightly in MHz ("772.881250"):
                     fv = float(r[7]) if r[7] else 0.0                             # dividing MHz by 1e6 filed every call under 0.0008 etc.
                     fm = round(fv / 1e6, 4) if fv > 1e5 else (round(fv, 4) if fv > 1 else fmhz)
                 except ValueError: fm = fmhz
                 out.append({"t": r[0][-8:] if len(r[0]) >= 8 else r[0], "ev": ev, "to": to, "from": r[4], "dur": dur, "det": r[9][:60], "enc": enc, "mhz": fm or fmhz,
-                            "ts": r[6] if len(r) > 6 else "", "sys": sysn})
+                            "ts": r[6] if len(r) > 6 else "", "sys": sysn, "far": call_far(fm or fmhz, r[9], cc, info)})
+                if not enc and is_city_p25(out[-1]) and call_state(out[-1]) == "enc": out[-1]["enc"] = True      # the first grant of a police call does not say yet that it is encrypted
         # SDRTrunk re-logs a call as it grows: keep the last line per (start time, talkgroup, from)
         last = {}
         for c in out: last[(c["t"], c["to"], c["from"])] = c
@@ -2448,31 +2550,35 @@ def sdrt_state():
         return None
     note = "starting SDRTrunk (a few seconds)" if el < 6 else ("decoding - calls show by talkgroup in the SDRTrunk window; audio comes out of the Mac" if alive else "SDRTrunk closed")
     stream_live = icecast_live() if el > 8 else False
-    return {"engine": "sdrtrunk", "target": SDRT["target"], "name": SDRT["name"], "secs": el, "alive": alive, "stream": stream_live, "note": note, "calls": [dict(c, **call_label(c)) for c in sdrt_calls()], "problem": (tuner_problem(SDRT["started"]) if el > 3 else None)}
+    return {"engine": "sdrtrunk", "target": SDRT["target"], "name": SDRT["name"], "secs": el, "alive": alive, "stream": stream_live, "note": note, "calls": [dict(c, **call_label(c)) for c in sorted(sdrt_calls(60), key=lambda c: call_state(c) == "enc")[:14]], "sum": call_sum(), "problem": (tuner_problem(SDRT["started"]) if el > 3 else None)}
 
+_TGC = {"k": None, "v": []}
 def talkgroups():
+    """(31 Dec 2026) worked out again only when a call was logged or a minute has passed: it took a second on the PC, every 5 s"""
+    k = (_CL["m"], len(calls_log()), int(time.time() // 60), json.dumps(solo_load()))
+    if _TGC["k"] != k: _TGC.update(v=_talkgroups(), k=k)
+    return _TGC["v"]
+def _talkgroups():
     """Every talkgroup heard on the P25 system, rolled up from the call log: who, how many calls, talk time, last heard,
     and a 12-slot activity strip (last 60 min). Group = Fire / Paramedics / Police (encrypted) / Other."""
-    try: log = json.load(open(CALLS_FILE))
-    except Exception: log = []
-    now = dt.datetime.now(); agg = {}
+    log = calls_log(); now = dt.datetime.now(); agg = {}
     for c in log:
-        to = c.get("to") or ""; m = re.search(r"\((\d+)\)\s*$", to); tid = m.group(1) if m else ""
-        nm = re.sub(r"\s*\(\d+\)\s*$", "", to).strip("[] ") or ("talkgroup " + tid)
+        to = c.get("to") or ""; tid = _tid(c)
+        nm = re.sub(r"\s*\((?:P:)?\d+[^()]*\)\s*$", "", to).strip("[] ") or ("talkgroup " + tid)
         lab = call_label(c)
-        if lab["sys"] == "Metrolinx": grp = "Metrolinx"; nm = lab["label"].rsplit(" (", 1)[0]
+        if lab["sys"] in ("Metrolinx", "City"): grp = lab["grp"]; nm = lab["label"].rsplit(" (", 1)[0]
         elif c.get("enc") or nm.lower().startswith("police"): grp = "Police"
         elif re.search(r"\bEMS\b|paramedic|medic", nm, re.I): grp = "Paramedics"
         elif re.search(r"TFS|fire|rescue|tac \d", nm, re.I): grp = "Fire"
         else: grp = "Other"
-        a = agg.setdefault(tid or nm, {"id": tid, "name": nm if grp != "Police" else "Police (encrypted)", "group": grp, "calls": 0, "secs": 0.0, "last": "", "enc": bool(c.get("enc")), "desc": lab["desc"], "listed": lab["listed"], "strip": [0] * 12, "units": set(), "solo": (solo_load()["tg"] == int(tid)) if tid.isdigit() else False})
-        a["calls"] += 1
+        a = agg.setdefault((lab["sys"], tid or nm), {"id": tid, "name": nm, "group": grp, "calls": 0, "heard": 0, "far": 0, "secs": 0.0, "last": "", "enc": lab["state"] == "enc", "desc": lab["desc"], "listed": lab["listed"], "strip": [0] * 12, "units": set(), "solo": (solo_load()["tg"] == int(tid)) if tid.isdigit() else False})
+        a["calls"] += 1; a["heard"] += lab["state"] == "ok"; a["far"] += lab["state"] == "far"
         try: a["secs"] += float(c.get("dur") or 0) / 1000
         except ValueError: pass
         stamp = (c.get("day") or "") + (c.get("t") or ""); a["last"] = max(a["last"], stamp)
         if c.get("from"): a["units"].add(c["from"])
         try:
-            t = dt.datetime.strptime(str(now.year) + " " + stamp.strip(), "%Y %b %d %H:%M:%S"); age = (now - t).total_seconds() / 60
+            age = (now.timestamp() - call_ts(c, now)) / 60
             if 0 <= age < 60: a["strip"][11 - int(age // 5)] += 1
         except Exception: pass
     clips = {}                                                    # newest imported SDRTrunk clip per talkgroup (<mhz>_TG<id>_<stamp>.wav)
@@ -2482,7 +2588,7 @@ def talkgroups():
     out = []
     for a in agg.values():
         a["units"] = len(a["units"]); a["secs"] = round(a["secs"], 1); a["clip"] = clips.get(str(a.get("id") or ""), ""); out.append(a)
-    order = {"Fire": 0, "Paramedics": 1, "Metrolinx": 2, "Police": 3, "Other": 4}
+    order = {"Fire": 0, "Paramedics": 1, "Metrolinx": 2, "City": 3, "Other": 4, "Police": 5}
     return sorted(out, key=lambda a: (order[a["group"]], -a["calls"]))
 
 _UNITS = {"t": 0, "sig": None, "data": []}
@@ -3428,9 +3534,9 @@ class H2(v1.H):
             if "on" in q and rot["on"]: rot["last"] = 0                  # first slot right away
             rotation_save(rot); return self.send(json.dumps(rot), "application/json")
         if u.path == "/api/sdrt/calls":
-            try: log = json.load(open(CALLS_FILE))
-            except Exception: log = []
-            return self.send(json.dumps([dict(c, **call_label(c)) for c in reversed(log[-200:])]), "application/json")
+            q = parse_qs(u.query); log = [dict(c, **call_label(c)) for c in reversed(calls_log()[-1500:])]
+            if q.get("enc", ["1"])[0] == "0": log = [c for c in log if c["state"] != "enc"]
+            return self.send(json.dumps(log[:200]), "application/json")
         if u.path == "/info":
             try:
                 m = float(parse_qs(u.query).get("mhz", ["0"])[0])
@@ -4020,12 +4126,13 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
  <section id="tab-digital" style="display:none">
   <div class="dig">
    <div class="card"><h3>Digital systems</h3>
-    <p class="sub">Tap a row to open it - every frequency inside has its own ▶. SDRTrunk does the decoding; encrypted traffic (police, most unnamed talkgroups) stays silent. One dongle decodes one system at a time.</p>
+    <p class="sub">Tap a row to open it - every frequency inside has its own ▶. SDRTrunk does the decoding; police is encrypted and stays silent, Fire and Paramedics are in the clear. One dongle decodes one system at a time.</p>
     <div class="btns" style="margin-bottom:4px"><button class="pri" id="dmrscanbtn">▶ Scan all DMR</button><button class="pri" id="p25scanbtn" title="steps through every P25 site (Fire/EMS first, then City, PATH, Metrolinx) - one dongle hears one site at a time">▶ Scan all P25 sites</button><button class="ghost" id="dmrscannext" title="skip to the next window now" style="display:none">SKIP window</button><select id="dmrscanstep" style="font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 8px"><option value="60">60 s per window</option><option value="90" selected>90 s per window</option><option value="180">3 min per window</option><option value="300">5 min per window</option></select><span id="dmrscanst" class="sv"></span><span id="dmrscanwin" class="sv"></span></div>
     <div id="dglist"><div class="empty">loading…</div></div>
    </div>
-   <div class="card"><h3>Calls decoded right now (SDRTrunk)</h3>
-    <table class="alist"><thead><tr><th>Time</th><th>Talkgroup</th><th>Event</th><th>From</th></tr></thead><tbody id="digcalls"><tr><td colspan="4" class="empty">press ▶ on a system above</td></tr></tbody></table>
+   <div class="card"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px"><h3 style="flex:1 1 200px">Calls right now</h3><label class="sv" style="display:inline-flex;align-items:center;gap:6px;min-height:40px"><input type="checkbox" id="showenc" style="width:18px;height:18px"> show encrypted (police)</label></div>
+    <p class="sub" id="digsum" style="margin:0 0 8px"></p>
+    <table class="alist"><thead><tr><th>Time</th><th>Talkgroup</th><th>Result</th><th>Radio</th></tr></thead><tbody id="digcalls"><tr><td colspan="4" class="empty">press ▶ on a system above</td></tr></tbody></table>
    </div>
    <details class="card"><summary><h3>Talkgroups and radios heard</h3></summary>
     <p class="sub">Rolled up from every call SDRTrunk decodes (kept across restarts). SDRTrunk plays <b>everything</b> it decodes by default. <b>Hone in</b> on a talkgroup to hear only that one (SDRTrunk restarts, about 3 s); press it again to hear everything. Police is encrypted: you see that it is talking, how often and for how long, but not the audio.</p>
@@ -4043,7 +4150,7 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
      <label class="sv">every <input id="rotevery" type="number" min="5" max="120" value="15" style="width:56px"> min</label><span class="sv" id="rotstat"></span></div>
    </details>
    <details class="card"><summary><h3>Call history</h3></summary>
-    <table class="alist"><thead><tr><th>When</th><th>Talkgroup</th><th>Event</th><th>From</th></tr></thead><tbody id="dighist"><tr><td colspan="4" class="empty">nothing logged yet</td></tr></tbody></table>
+    <table class="alist"><thead><tr><th>When</th><th>Talkgroup</th><th>Result</th><th>Radio</th></tr></thead><tbody id="dighist"><tr><td colspan="4" class="empty">nothing logged yet</td></tr></tbody></table>
    </details>
    <details class="card"><summary><h3>How it plays, playlist and SDRTrunk controls</h3></summary>
     <p class="sub">Press ▶ on any P25 or DMR row (here, or in the Frequencies table) and the dashboard stops the sweep, writes the SDRTrunk playlist with that channel auto-starting, launches SDRTrunk and lets it decode: the audio comes out of the Mac, calls are listed by talkgroup name (TFS Disp 1, EMS A3 SW SB…) in the SDRTrunk window that opens. ■ Stop (or the space bar) closes SDRTrunk and the sweep resumes. SDRTrunk needs 10-20 s to start - the status line counts it down.</p>
@@ -4387,7 +4494,14 @@ async function loadMap(){try{await loadLeaflet();}catch(e){$('#mapinfo').textCon
  d.landmarks.forEach(m=>{const km=Math.round(MAP.distance(h,[m.lat,m.lon])/100)/10;MAPL.push(L.circleMarker([m.lat,m.lon],{radius:7,color:'#2f81f7'}).addTo(MAP).bindPopup(m.name+'<br>'+km+' km from home'));});
  $('#mapinfo').textContent=d.landmarks.map(m=>m.name.split(' - ')[0]+' '+(Math.round(MAP.distance(h,[m.lat,m.lon])/100)/10)+' km').join(' · ')+(d.home.set?'':' · home is a default - tap the map on your house');
  setTimeout(()=>MAP.invalidateSize(),200);}
-let TGF='all';async function loadTG(){try{const t=await (await fetch('/api/sdrt/talkgroups')).json();const g=['all','Fire','Paramedics','Metrolinx','Police','Other'];$('#tgchips').innerHTML=g.map(x=>`<button class="chip${TGF===x?' on':''}" data-g="${x}">${x==='all'?'All':x} ${x==='all'?t.length:t.filter(a=>a.group===x).length}</button>`).join('');$('#tgchips').querySelectorAll('button').forEach(b=>b.onclick=()=>{TGF=b.dataset.g;loadTG();});const bar=a=>{const m=Math.max(1,...a);return a.map(v=>'▁▂▃▄▅▆▇█'[v?Math.min(7,Math.ceil(v/m*7)):0]).join('');};const rows=t.filter(a=>TGF==='all'||a.group===TGF);$('#tgrows').innerHTML=rows.length?rows.map(a=>`<tr style="${a.enc?'opacity:.6':''}"><td class="sv">${a.group}</td><td><b>${esc(a.name)}</b> <span class="sv">${esc(a.id)}</span>${a.enc?' <span class="sv">silent</span>':''}${a.listed===false?' <span class="tag sdr" title="heard on the air but not in the published talkgroup list">unlisted</span>':''}${a.desc?'<div class="sv tgdesc">'+esc(a.desc)+'</div>':''}</td><td>${a.calls}</td><td class="sv">${a.secs} s</td><td class="sv" style="letter-spacing:1px">${bar(a.strip)}</td><td class="sv">${esc(a.last)}${a.clip?` <button class="ghost" data-clip="${esc(a.clip)}" title="play the last recorded call on this talkgroup">▶ last call</button>`:''}</td><td>${a.id?`<button class="ghost" data-tg="${esc(a.id)}" data-p="${a.solo?0:1}" title="${a.solo?'back to hearing everything':'hear only this talkgroup'}">${a.solo?'◉ hearing only this - hear everything':'🎯 hone in'}</button>`:''}</td></tr>`).join(''):'<tr><td colspan="7" class="empty">nothing decoded yet - press ▶ on a P25 site</td></tr>';$('#tgrows').querySelectorAll('button[data-clip]').forEach(b=>b.onclick=()=>{if(window._clipA){window._clipA.pause();}window._clipA=new Audio('/rec/'+encodeURIComponent(b.dataset.clip));window._clipA.play().catch(e=>toast('could not play: '+e.message));toast('playing '+b.dataset.clip);});$('#tgrows').querySelectorAll('button[data-tg]').forEach(b=>b.onclick=async()=>{if(!b.dataset.tg)return;const r=await (await fetch('/api/sdrt/solo?tg='+(b.dataset.p==='1'?b.dataset.tg:0))).json();toast(r.error||(b.dataset.p==='1'?'Hearing only that talkgroup':'Hearing everything again')+(r.restarted?' - SDRTrunk restarting (about 3 s)':' - applies the next time SDRTrunk starts'));loadTG();});}catch(e){}}
+// (31 Dec 2026) one line per call, with what became of it: heard, out of the dongle's reach, or encrypted. Police is hidden until asked for.
+let SHOWENC=false;try{SHOWENC=localStorage.getItem('showenc')==='1';}catch(e){}
+function callRow(c,when){const s=c.state||(c.enc?'enc':'ok'),d=c.dur?' \u00b7 '+(c.dur/1000).toFixed(1)+' s':'';return `<tr style="${s==='enc'?'opacity:.5':''}"><td class="sv">${esc(when)}</td><td><b>${esc(c.label||c.to||'\u2014')}</b>${c.desc?'<div class="sv tgdesc">'+esc(c.desc)+'</div>':''}</td><td class="sv">${s==='enc'?'encrypted':s==='far'?'<span style="color:var(--warn)">not heard, out of reach</span>'+d:'<span style="color:var(--acc)">heard</span>'+d}</td><td class="sv">${esc(c.from)}</td></tr>`;}
+function digCalls(st){const cd=$('#digcalls').closest('.card');if(cd.previousElementSibling)cd.parentNode.prepend(cd);const cs=(st.calls||[]).filter(c=>SHOWENC||c.state!=='enc'),b=st.sum||{};$('#digcalls').innerHTML=cs.map(c=>callRow(c,c.t)).join('')||'<tr><td colspan="4" class="empty">no calls in the clear yet</td></tr>';
+ const n=(b.ok||0)+(b.far||0);$('#digsum').innerHTML=n+(b.enc||0)?'Last '+Math.max(1,b.mins)+' min: <b style="color:var(--acc)">'+b.ok+' heard</b>'+(b.far?' \u00b7 <b style="color:var(--warn)">'+b.far+' out of reach</b>':'')+' \u00b7 '+b.enc+' encrypted (mostly police)'+(b.far?'<br><span class="sv">Out of reach: the call was on a channel too far from the control channel for one dongle ('+b.mhz+' MHz wide). A second dongle covers those.</span>':''):'';}
+async function digHist(){const h=await (await fetch('/api/sdrt/calls?enc='+(SHOWENC?1:0))).json();$('#dighist').innerHTML=h.length?h.slice(0,80).map(c=>callRow(c,(c.day||'')+c.t)).join(''):'<tr><td colspan="4" class="empty">nothing logged yet</td></tr>';}
+$('#showenc').checked=SHOWENC;$('#showenc').onchange=e=>{SHOWENC=e.target.checked;try{localStorage.setItem('showenc',SHOWENC?'1':'0');}catch(x){}digHist();loadTG();};
+let TGF='all';async function loadTG(){try{const t=await (await fetch('/api/sdrt/talkgroups')).json();const g=['all','Fire','Paramedics','Metrolinx','City','Other','Police'],all=t.filter(a=>SHOWENC||!a.enc);$('#tgchips').innerHTML=g.map(x=>`<button class="chip${TGF===x?' on':''}" data-g="${x}">${x==='all'?'All':x} ${x==='all'?all.length:t.filter(a=>a.group===x).length}</button>`).join('');$('#tgchips').querySelectorAll('button').forEach(b=>b.onclick=()=>{TGF=b.dataset.g;loadTG();});const bar=a=>{const m=Math.max(1,...a);return a.map(v=>'▁▂▃▄▅▆▇█'[v?Math.min(7,Math.ceil(v/m*7)):0]).join('');};const rows=TGF==='all'?all:t.filter(a=>a.group===TGF);$('#tgrows').innerHTML=rows.length?rows.map(a=>`<tr style="${a.enc?'opacity:.6':''}"><td class="sv">${a.group}</td><td><b>${esc(a.name)}</b> <span class="sv">${esc(a.id)}</span>${a.enc?' <span class="sv">silent</span>':''}${a.listed===false?' <span class="tag sdr" title="heard on the air but not in the published talkgroup list">unlisted</span>':''}${a.desc?'<div class="sv tgdesc">'+esc(a.desc)+'</div>':''}</td><td>${a.calls}${a.far?'<div class="sv" style="color:var(--warn)" title="announced on a channel the dongle does not reach together with the control channel">'+a.far+' out of reach</div>':''}</td><td class="sv">${a.secs>=60?Math.round(a.secs/60)+' min':Math.round(a.secs)+' s'}</td><td class="sv" style="letter-spacing:1px">${bar(a.strip)}</td><td class="sv">${esc(a.last)}${a.clip?` <button class="ghost" data-clip="${esc(a.clip)}" title="play the last recorded call on this talkgroup">▶ last call</button>`:''}</td><td>${a.id?`<button class="ghost" data-tg="${esc(a.id)}" data-p="${a.solo?0:1}" title="${a.solo?'back to hearing everything':'hear only this talkgroup'}">${a.solo?'◉ hearing only this - hear everything':'🎯 hone in'}</button>`:''}</td></tr>`).join(''):'<tr><td colspan="7" class="empty">nothing decoded yet - press ▶ on a P25 site</td></tr>';$('#tgrows').querySelectorAll('button[data-clip]').forEach(b=>b.onclick=()=>{if(window._clipA){window._clipA.pause();}window._clipA=new Audio('/rec/'+encodeURIComponent(b.dataset.clip));window._clipA.play().catch(e=>toast('could not play: '+e.message));toast('playing '+b.dataset.clip);});$('#tgrows').querySelectorAll('button[data-tg]').forEach(b=>b.onclick=async()=>{if(!b.dataset.tg)return;const r=await (await fetch('/api/sdrt/solo?tg='+(b.dataset.p==='1'?b.dataset.tg:0))).json();toast(r.error||(b.dataset.p==='1'?'Hearing only that talkgroup':'Hearing everything again')+(r.restarted?' - SDRTrunk restarting (about 3 s)':' - applies the next time SDRTrunk starts'));loadTG();});}catch(e){}}
 async function loadUnits(){try{const u=await (await fetch('/api/sdrt/units')).json();$('#unitrows').innerHTML=u.length?u.map(x=>`<tr style="${x.enc&&!x.tgs.length?'opacity:.6':''}"><td class="sv">${esc(x.system)}</td><td><b>${esc(x.unit)}</b></td><td>${esc(x.home||'—')}</td><td class="sv">${x.tgs.map(esc).join(' · ')||(x.enc?'encrypted only':'')}</td><td>${x.calls}${x.enc?' <span class="sv">('+x.enc+' enc.)</span>':''}</td><td class="sv">${esc(x.first)} / ${esc(x.last)}</td></tr>`).join(''):'<tr><td colspan="6" class="empty">nothing decoded yet</td></tr>';}catch(e){}}
 async function dmrscanPoll(){try{const r=await (await fetch('/api/sdrt/dmrscan',{cache:'no-store'})).json();const b=$('#dmrscanbtn'),b2=$('#p25scanbtn');b.textContent=(r.on&&r.kind==='dmr')?'■ Stop DMR scan':'▶ Scan all DMR';b.classList.toggle('stopb',!!r.on&&r.kind==='dmr');const b3=$('#nxdnscanbtn');if(b3){b3.textContent=(r.on&&r.kind==='nxdn')?'■':'▶';b3.classList.toggle('stopb',!!r.on&&r.kind==='nxdn');}const b4=$('#trainscanbtn');if(b4){b4.textContent=(r.on&&r.kind==='trains')?'■':'▶';b4.classList.toggle('stopb',!!r.on&&r.kind==='trains');}b2.textContent=(r.on&&r.kind==='p25')?'■ Stop P25 scan':'▶ Scan all P25 sites';b2.classList.toggle('stopb',!!r.on&&r.kind==='p25');b.style.display=(r.on&&r.kind!=='dmr')?'none':'';b2.style.display=(r.on&&r.kind!=='p25')?'none':'';$('#dmrscannext').style.display=r.on?'':'none';
  $('#dmrscanwin').textContent=r.windows?r.windows+' windows, '+r.channels+' channels':'—';
@@ -4400,7 +4514,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('#trainscan
 document.addEventListener('click',async e=>{const b=e.target.closest('#nxdnscanbtn');if(!b)return;e.preventDefault();e.stopPropagation();const on=b.classList.contains('stopb');if(!on&&P.cur&&P.cur.mode!=='monitor'&&!confirm('Stop the analog player and start the NXDN scan?'))return;if(!on&&P.cur)P.stop();const r=await (await fetch('/api/sdrt/dmrscan?on='+(on?0:1)+'&kind=nxdn&step='+$('#dmrscanstep').value)).json();if(r.error)toast(r.error);else toast(on?'NXDN scan stopped - the sweep resumes':'NXDN scan running - '+r.scan.windows+' windows');dmrscanPoll();},true);
 setInterval(()=>{if(tab==='digital'&&!document.hidden)dmrscanPoll();},4000);
 async function loadRotation(){dmrscanPoll();loadTG();loadUnits();try{const r=await (await fetch('/api/sdrt/rotation')).json();$('#roton').checked=!!r.on;$('#rotsite').value=(r.target||'p25:West Simulcast').split(':')[1]||'West Simulcast';$('#rotmin').value=r.minutes;$('#rotevery').value=r.every;$('#rotstat').textContent=r.on?('next slot '+(r.last?Math.max(0,Math.round((r.last+r.every*60-Date.now()/1000)/60))+' min':'now')):'off';}catch(e){}
- try{const h=await (await fetch('/api/sdrt/calls')).json();$('#dighist').innerHTML=h.length?h.slice(0,60).map(c=>`<tr style="${c.enc?'opacity:.5':''}"><td class="sv">${esc((c.day||'')+c.t)}</td><td><b>${esc(c.label||c.to||'—')}</b>${c.enc?' <span class="sv">silent</span>':''}${c.desc?'<div class="sv tgdesc">'+esc(c.desc)+'</div>':''}</td><td class="sv">${esc(c.ev)}${c.dur?' · '+(c.dur/1000).toFixed(1)+' s':''}</td><td class="sv">${esc(c.from)}</td></tr>`).join(''):'<tr><td colspan="4" class="empty">nothing logged yet</td></tr>';}catch(e){}}
+ try{await digHist();}catch(e){}}
 async function saveRotation(){const q='on='+($('#roton').checked?1:0)+'&target='+encodeURIComponent('p25:'+$('#rotsite').value)+'&minutes='+$('#rotmin').value+'&every='+$('#rotevery').value;const r=await (await fetch('/api/sdrt/rotation?'+q)).json();toast(r.on?('P25 slot: '+r.minutes+' min every '+r.every+' min - first one starts when the dongle is free'):'rotation off');loadRotation();}
 $('#sirenbtn').onclick=async()=>{toast('Sirens: searching the emergency channels…');let r=null,err='';for(let i=0;i<3&&!r;i++){try{const x=await fetch('/api/sirens',{cache:'no-store'});r=await x.json();}catch(e){err=e.message;await new Promise(q=>setTimeout(q,2500));}}if(!r){toast('Sirens: could not reach the scanner ('+err+') - tried 3 times');return;}toast(r.error||('Sirens logged - '+r.msg));sirenPoll();};
 async function sirenPoll(){try{const s=await (await fetch('/api/sirens/status')).json();const el=$('#sirenmsg');el.textContent=s.active?('🚨 '+s.msg+' · '+s.secs+' s'):(s.msg&&s.t0&&Date.now()/1000-s.t0<1200?'🚨 '+s.msg:'');}catch(e){}}
@@ -4561,7 +4675,7 @@ function ovnDig(o){const d=o.digital;return d?(d.on?(d.name||'')+' \u00b7 window
 function ovnBtn(b,on,txt){b.disabled=OVNB;b.textContent=txt;b.style.background=on?'#e5484d':'var(--acc)';b.style.color=on?'#fff':'#04130a';b.style.borderColor='transparent';}
 function ovnPaint(){const o=OVN;if(!o)return;const on=!!o.on,sc=filter||'All';const ty=$('#ovntype');if(on&&!OVNT&&[...ty.options].some(x=>x.value===(o.cat||'All')))ty.value=o.cat||'All';const same=on&&(!OVNT||ty.value===(o.cat||'All')),isD=OVNDIG.includes(o.cat);if(!OVNB)ovnBtn($('#ovnbtn'),same,same?'\u25a0 Stop scan':on?'\u25b6 Switch scan':'\u25b6 Start scan');
  if(o.started){$('#ovnline').textContent=on?(o.dongle_lost?'Waiting for the dongle':o.paused?'Paused while you listen':o.running?'Scanning '+ovnWhat(o.cat)+' since '+ovnClock(o.started)+' \u00b7 '+ovnDur(o.secs):'Starting\u2026'):'Last scan \u00b7 '+ovnWhat(o.cat)+' \u00b7 '+ovnClock(o.started)+' to '+ovnClock(o.stopped)+' \u00b7 '+ovnDur(o.secs);
-  $('#ovnsub').textContent=isD?(on&&!o.paused?ovnDig(o)+' \u00b7 ':'')+(o.calls||0)+' calls, '+(o.calls-o.enc||0)+' in the clear on '+(o.groups||0)+' talkgroups':o.active+(o.cat==='Digital'?' digital':' analog')+' channels active \u00b7 '+o.voice+' with voice \u00b7 '+o.new+' new';}
+  $('#ovnsub').textContent=isD?(on&&!o.paused?ovnDig(o)+' \u00b7 ':'')+(o.calls||0)+' calls: '+(o.voice||0)+' heard on '+(o.groups||0)+' talkgroups'+(o.far?', '+o.far+' out of reach':'')+', '+(o.enc||0)+' encrypted':o.active+(o.cat==='Digital'?' digital':' analog')+' channels active \u00b7 '+o.voice+' with voice \u00b7 '+o.new+' new';}
  const mine=on&&(o.cat||'All')===sc;if(!OVNB)ovnBtn($('#secbtn'),mine,mine?'\u25a0 Stop scan':'\u25b6 Scan '+(sc==='All'?'all':(sc==='UV-32 only'?'UV-32 range':sc+' only')));
  $('#secnote').textContent=mine?'Scanning '+ovnWhat(sc)+' \u00b7 '+ovnDur(o.secs)+' \u00b7 '+o.active+' active, '+o.voice+' with voice':on?'Now scanning '+ovnWhat(o.cat)+'. This switches it to '+ovnWhat(sc)+'.':sc==='All'?'Airband, VHF and UHF - every analog channel except CB. No digital. Runs until you stop it.':sc==='Digital'?'Finds which digital channels are on the air. To hear them, use the Digital tab.':'Scans and listens for voices on '+ovnWhat(sc)+' only. Runs until you stop it.';
  const cb=on&&o.cat==='CB';if(!OVNB)ovnBtn($('#cbscan'),cb,cb?'\u25a0 Stop scan':'\u25b6 Scan CB only');$('#cbnote').textContent=cb?'Scanning CB \u00b7 '+ovnDur(o.secs)+' \u00b7 '+o.active+' active, '+o.voice+' with voice':'';
@@ -4600,7 +4714,7 @@ $('#monbtn').onclick=()=>{if(P.cur&&P.cur.mode==='monitor'){P.stop();return;}QUI
 $('#quickbtn').onclick=()=>{if(P.cur&&P.cur.mode==='monitor'&&QUICK){P.stop();return;}QUICK=true;MONCAT='';P.play(1,'monitor','Quick scan: everything heard today'+(filter==='All'||filter==='UV-32 only'?'':' - '+filter));};
 let QUICK=false,MONCAT='';function monitorQuery(){return '&cat='+encodeURIComponent(MONCAT||((filter==='UV-32 only'?'All':filter)+(QUICK?'|quick':'')));}
 /* meter: the server is the source of truth - if it stopped (dongle drop, another device took over) the UI follows */
-let peak=0,gone=0;async function meter(){try{const m0=await (await fetch('/meter')).json();if(m0.sdrtrunk&&!(Date.now()-(P.leftDig||0)<20000)){const st=m0.sdrtrunk;digAudio(st);if(!P.cur||P.cur.mode!=='digital'){P.cur={mhz:0,mode:'digital',name:st.name,where:'mac',target:st.target};P.sdrtOn=true;$('#pfreq').textContent='P25';$('#pname').textContent=st.name+' · SDRTrunk · Mac speakers';P.paint();}const c0=(st.calls||[]).find(c=>!c.enc)||(st.calls||[])[0];$('#pstat').innerHTML=(st.alive&&st.secs>=15?'<b style="color:var(--acc)">DECODING</b> · ':'')+(c0?'<b title="'+esc(c0.desc||'')+'">'+esc(c0.label||c0.to||c0.ev)+'</b> '+esc(c0.t)+' · ':'')+(st.problem?'<b style="color:var(--bad,#ff5a5f)">⚠ '+esc(st.problem)+'</b> · ':esc(st.note)+' · ')+st.secs+' s';if(st.problem&&P._tp!==st.problem){P._tp=st.problem;toast(st.problem);}if(!st.problem)P._tp=null;const cl=$('#digcalls');if(cl)cl.innerHTML=(st.calls||[]).map(c=>`<tr style="${c.enc?'opacity:.5':''}"><td class="sv">${esc(c.t)}</td><td><b>${esc(c.label||c.to||'—')}</b>${c.enc?' <span class="sv">silent</span>':''}${c.desc?'<div class="sv tgdesc">'+esc(c.desc)+'</div>':''}</td><td class="sv">${esc(c.ev)}${c.dur?' · '+(c.dur/1000).toFixed(1)+' s':''}</td><td class="sv">${esc(c.from)}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">no calls decoded yet</td></tr>';$('#lvl i').style.width=st.alive?'100%':'0';return;}else if(P.sdrtOn&&!m0.sdrtrunk){digAudio(null);P.sdrtOn=false;P.cur=null;$('#pname').textContent='Nothing playing';$('#pstat').textContent='SDRTrunk stopped';P.paint();}}catch(e){}
+let peak=0,gone=0;async function meter(){try{const m0=await (await fetch('/meter')).json();if(m0.sdrtrunk&&!(Date.now()-(P.leftDig||0)<20000)){const st=m0.sdrtrunk;digAudio(st);if(!P.cur||P.cur.mode!=='digital'){P.cur={mhz:0,mode:'digital',name:st.name,where:'mac',target:st.target};P.sdrtOn=true;$('#pfreq').textContent='P25';$('#pname').textContent=st.name+' · SDRTrunk · Mac speakers';P.paint();}const c0=(st.calls||[]).find(c=>(c.state||'ok')==='ok'&&!c.enc);$('#pstat').innerHTML=(st.alive&&st.secs>=15?'<b style="color:var(--acc)">DECODING</b> · ':'')+(c0?'<b title="'+esc(c0.desc||'')+'">'+esc(c0.label||c0.to||c0.ev)+'</b> '+esc(c0.t)+' · ':'')+(st.problem?'<b style="color:var(--bad,#ff5a5f)">⚠ '+esc(st.problem)+'</b> · ':esc(st.note)+' · ')+st.secs+' s';if(st.problem&&P._tp!==st.problem){P._tp=st.problem;toast(st.problem);}if(!st.problem)P._tp=null;const cl=$('#digcalls');if(cl)digCalls(st);$('#lvl i').style.width=st.alive?'100%':'0';return;}else if(P.sdrtOn&&!m0.sdrtrunk){digAudio(null);P.sdrtOn=false;P.cur=null;$('#pname').textContent='Nothing playing';$('#pstat').textContent='SDRTrunk stopped';P.paint();}}catch(e){}
 try{const m=await (await fetch('/meter',{cache:'no-store'})).json();const l=$('#lvl');
  if(!m.playing&&P.cur&&P.cur.mirror&&++gone>2){P.cur=null;P.paint();}
  if(!m.playing&&!P.cur&&!P.sdrtOn&&$('#pname').textContent!=='Nothing playing'&&!$('#pstat').textContent.startsWith('Mac player error')){$('#pfreq').textContent='—';$('#pname').textContent='Nothing playing';$('#pstat').textContent='';$('#monbtn').textContent='Monitor all';$('#monbtn').classList.remove('stopb');$('#quickbtn').classList.remove('stopb');P.paint();}
