@@ -386,11 +386,15 @@ DCS_CODES = [23,25,26,31,32,36,43,47,51,53,54,65,71,72,73,74,114,115,116,122,125
              225,226,243,244,245,246,251,252,255,261,263,265,266,271,274,306,311,315,325,331,332,343,346,351,356,364,365,371,411,412,413,423,431,
              432,445,446,452,454,455,462,464,465,466,503,506,516,523,526,532,546,565,606,612,624,627,631,632,654,662,664,703,712,723,731,732,734,743,754]
 def _golay_encode(data12):
-    """(23,12) Golay: returns 23-bit codeword (int) for a 12-bit value; generator polynomial 0xAE3 (x^11+x^10+x^6+x^5+x^4+x^2+1)."""
-    g = 0xAE3; r = data12 << 11
+    """(23,12) Golay code word as DCS sends it, least significant bit first: bits 0-11 the data (9 code bits + 100), bits 12-22 the parity.
+    (31 Dec 2026) Checked against the published word for code 023, 0x763813, and the published inverse pairs (023 / 047, 226 / 411, 255 / 446 ...).
+    The word built here before (0x409FE8 for 023) had the bits in another order, so no real DCS code was ever recognised."""
+    r = sum(((data12 >> i) & 1) << (11 - i) for i in range(12)) << 11; w = r
     for i in range(22, 10, -1):
-        if r & (1 << i): r ^= g << (i - 11)
-    return (data12 << 11) | (r & 0x7FF)
+        if r & (1 << i): r ^= GOLAY << (i - 11)
+    w |= r & 0x7FF
+    return sum(((w >> i) & 1) << (22 - i) for i in range(23))
+GOLAY = 0xAE3
 _DCS_WORDS = {}
 for _c in DCS_CODES:
     _d = int(str(_c), 8) | (0b100 << 9)                       # 9 code bits (octal) + fixed 100

@@ -403,7 +403,7 @@ class Channel:
             if len(seg) >= fr:
                 rms = np.sqrt(np.mean(seg.reshape(-1, fr) ** 2, axis=1)); self.env_hist.extend(rms.tolist()); self.env_hist = self.env_hist[-50:]
                 h = np.array(self.env_hist); self.voice_mod = float(h.std() / (h.mean() + 1e-9)) if len(h) >= 20 else 0.0
-        raw = np.clip(audio, -32767, 32767).astype(np.int16).tobytes()
+        raw = np.clip(audio, -32767, 32767).astype(np.int16).tobytes(); self.raw24 = raw
         gated = self.gate.process(raw)                                                   # squelch on the raw discriminator audio
         g = self.gate
         if self.fmq: gated = self._fm_gate(raw)                                          # (v224) scan, squelch automatic: the carrier and speech on it decide
@@ -726,6 +726,7 @@ class Channelizer:
         self.steady = {}                           # (v190) per channel: visits in a row that ended with an unproven carrier still up (a birdie, a stuck transmitter)
         self.datahits = {}                         # (v193) per channel: openings in a row that the data detector ended with no speech in them
         self.bias = {}                             # (v190) per channel: its idle reading against the gaps beside it, learned slowly (dB)
+        self.solo = 0.0; self.watch = None; self.stay = None; self.tx = {}        # (31 Dec 2026) walkie.Monitor: told about every transmission (attach); how long a quiet window is stayed on; the transmissions under way
         self.heard = []; self.lock = threading.Lock(); self.q = []; self.qcond = threading.Condition(self.lock)
         self.tcp = None; self.blocks = 0; self.load = 0.0
         self.t_out = 0.0                           # (v206) the time up to which audio has been handed to the listener (see read)
@@ -782,6 +783,7 @@ class Channelizer:
                 fast = all(mo in ("am", "fm") for _, mo, _ in chans) and all(ref_possible(m * 1e6 - center) for m, _, _ in chans)
                 if self.air: fast = True                                               # (v197) a carrier line is there or it is not: one block decides, nothing to learn
                 dwell = self.FAST_LOOK if fast else self.DWELL
+                if self.stay and len(self.groups) > 1: dwell = self.stay(center, len(self.groups))
                 if self.center != center:
                     self.tcp.pre_gain(center, self.gain_tenths / 10.0, self.bg); self.tcp.retune(center); self.center = center
                     for _ in range(1 if fast else 3): self.tcp.block()                  # flush the retune transient (0.5 s: the tuner's gain ramps after a retune)
@@ -850,6 +852,11 @@ class Channelizer:
                             med_am = float(np.median([c.pow_db for c in ams]))        # in progress when we arrive is not learned as "the floor"
                             for c in ams:
                                 if c.ref_db is None and c.floor_db is not None and c.floor_db > med_am + 0.5: c.floor_db = med_am
+                    if self.watch is not None:
+                        try: self._watch(iq, results, tb)
+                        except Exception as e:
+                            if self.log: self.log.write(f"walkie monitor: {e!r}\n"); self.log.flush()
+                            self.watch = None
                     for ch, out, is_open in results:
                         # (v180) Only proven activity earns the 6 s HOLD: an FM channel whose audio gate is open, an AM channel whose speech is
                         # confirmed. A carrier that has not proven itself gets 1.2 s from the moment it appears (enough to confirm), once per
@@ -887,6 +894,7 @@ class Channelizer:
                                 except Exception: pass
                     self.load = 0.8 * self.load + 0.2 * ((time.perf_counter() - t_cpu) / 0.1)
                     self.blocks += 1
+                    if self.solo: outs = [o for o in outs if round(o[1].mhz, 4) == self.solo]      # one channel in the speaker, all of them in the log
                     if outs:
                         # the loudest open channel is what you hear (voice is quieter than noise on FM, so prefer the one that has been open longest)
                         outs.sort(key=lambda o: opened.get(o[1].mhz, tb))
@@ -916,12 +924,16 @@ class Channelizer:
                     if pinned and len(self.chans) > len(pinned): self.chans = [c for c in self.chans if c not in pinned]
                     if self.skip_req: self.skip_req = False; break                      # SKIP: hop now, whoever is talking
                     if self.active is not None and round(self.active.mhz, 4) in self.lockout: self.active = None; break   # locked out mid-call: leave
+                    if self.stay and len(self.groups) > 1: dwell = self.stay(center, len(self.groups))
                     if len(self.groups) > 1 and not self.hold:                           # HOLD: stay in this window until released
                         if last_any is None and tb - t0 > dwell and tb >= grace_until: break
                         if last_any is not None and tb - last_any > self.HOLD and tb >= grace_until: break
                 if self.tap is not None:
                     try: self.tap.end_visit()
                     except Exception: self.tap = None
+                if self.watch is not None:
+                    try: self._watch(None, [(c, b"", False) for c in self.chans], time.time())
+                    except Exception: pass
                 for ch in self.chans:                                                  # (v197) a carrier shut out for carrying nothing stays remembered across visits ...
                     if ch.rx is None: continue
                     k = round(ch.mhz, 4)
@@ -943,6 +955,30 @@ class Channelizer:
             if self.tcp: self.tcp.close()
             self.alive = False
             with self.qcond: self.qcond.notify_all()
+    def _watch(self, iq, results, tb):
+        """(31 Dec 2026) every transmission in the window as one piece: from the squelch opening until it has been shut for 0.4 s."""
+        W = self.watch
+        if iq is not None: W.on_block(iq, self.center, FS, tb)
+        for ch, out, is_open in results:
+            k = round(ch.mhz, 4); x = self.tx.get(k)
+            if is_open:
+                if x is None: x = self.tx[k] = {"t0": tb - 0.1, "raw": [], "seg": [], "out": [], "db": [], "voice": False, "t1": tb}; W.on_open(ch.mhz, tb)
+                # the tone is read from the longest stretch of unbroken carrier: a half-second gap between two overs puts noise and a phase jump in the middle
+                if ch.fm_q or not ch.fmq: x["seg"].append(ch.raw24) if len(x["seg"]) < 200 else None
+                else: x["seg"] = []
+                if len(x["seg"]) > len(x["raw"]): x["raw"] = list(x["seg"])
+                if len(x["out"]) < 1200: x["out"].append(out)
+                x["voice"] = x["voice"] or bool(ch.fm_conf if ch.fmq else ch.voice_ok); x["t1"] = tb
+                if ch.ref_db is not None and (ch.fm_q or not ch.fmq): x["db"].append(ch.ref_db); W.on_level(ch.mhz, ch.ref_db, x["voice"])
+                if len(x["seg"]) in (9, 16, 30): W.on_part(ch.mhz, b"".join(x["raw"][1:]))
+            elif x is not None and (iq is None or tb - x["t1"] > 0.35):
+                del self.tx[k]; cut = 3 if x["voice"] else 0                         # the hang after the carrier dropped is silence or noise, not the transmission
+                raw = x["raw"][1:]
+                t = W.on_close(ch.mhz, x["t0"], x["t1"] - 0.1 * cut, float(np.median(x["db"])) if x["db"] else 0.0, x["voice"], b"".join(raw), b"".join(x["out"]))
+                if t and x["voice"] and self.on_tone:
+                    try: self.on_tone(ch.mhz, t)
+                    except Exception: pass
+    on_tone = None
     def _sox_reader(self):
         try:
             while self.alive and self.sox is not None:

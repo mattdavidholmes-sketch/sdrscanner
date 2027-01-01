@@ -1843,7 +1843,7 @@ def monitor_list(cat="All", minutes=30, limit=30):
     if cat == "Walkies": return [c for c in WALKIES if round(c[0], 4) not in lo]       # (v137) every licence-free handheld channel, banked or not
     if cat == "Ham simplex": return [c for c in HAM_SIMPLEX if round(c[0], 4) not in lo]       # (v259)
     if cat in AIR_GROUPS: return [c for c in monitor_list("All airline") if AIR_GROUPS[cat][0] - 1e-6 <= c[0] <= AIR_GROUPS[cat][1] + 1e-6]
-    if cat == "FRS GMRS": return [c for c in WALKIES if c[2].startswith(("FRS ", "GMRS ")) and round(c[0], 4) not in lo]      # (23 Dec 2026) the 22 FRS/GMRS channels only
+    if cat == "FRS GMRS": import walkie; return walkie.MON.channels([c for c in WALKIES if c[2].startswith(("FRS ", "GMRS ")) and round(c[0], 4) not in lo])      # (23 Dec 2026) the 22 FRS/GMRS channels only
     if cat == "CB": return [c for c in CB if round(c[0], 4) not in lo]                  # (v198) all 40 CB channels, one window
     if cat == "Top": return [c for c in top_today(24) if round(c[0], 4) not in lo][:20]   # (v137) the 20 most-used voice channels of the last 24 h
     if cat.lower().startswith("follow"):                                             # Follow traffic: channels from live ADS-B (_helpers/follow_traffic.py)
@@ -1987,6 +1987,7 @@ def make_session(mhz, mode, manual, voice, name, record, cat="All"):
                 follow = (lambda: monitor_list(cat)) if cat.lower().startswith("follow") else None
                 ch = CH.Channelizer(chans, manual, voice, AIR_GAIN if chans and all(108 <= c[0] < 137 for c in chans) else "49.6", record, FM_LOG, on_heard=monitor_heard, trusted=trusted_set(chans), refresh=follow)
                 ch.HOLD = 10.0          # (24 Dec 2026, was 6) Matt: "if you hear something on the scan, stop and listen"
+                if cat == "FRS GMRS": import walkie; walkie.MON.attach(ch)          # (31 Dec 2026) a listen is logged like the monitor's own watch
                 try: ch.lockout = set(lockouts()); ch.HOLD = float(json.load(open(os.path.join(HERE, "scanner.json"))).get("delay", ch.HOLD))
                 except Exception: pass
                 return ch

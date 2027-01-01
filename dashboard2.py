@@ -1355,6 +1355,9 @@ def trains_windows():
     return out
 def scan_windows(kind):
     if kind == "trains": return trains_windows()
+    if kind == "all":                                                             # (31 Dec 2026) every digital system there is, one kind after the other so that none waits for the whole of another
+        lists = [p25_windows(), dmr_windows(), nxdn_windows() if "sdr-trunk-nightly" in (sdrt_binary() or "") else []]; n = max(map(len, lists))
+        return [l[i] for i in range(n) for l in lists if i < len(l)]
     return p25_windows() if kind == "p25" else (nxdn_windows() if kind == "nxdn" else dmr_windows())
 def dmr_windows():
     """All known conventional DMR channels (curated + found by the sweep) greedy-packed into windows no wider than DMR_SPAN."""
@@ -1408,7 +1411,7 @@ def dmrscan_start(step=90, kind="dmr"):
         if not sdrt_binary(): return {"error": "SDRTrunk is not installed"}
         with v1._lock: listening = v1._player.get("session") is not None
         if listening: return {"error": "stop the analog player first - the dongle can only do one thing"}
-        kind = kind if kind in ("p25", "nxdn", "trains") else "dmr"
+        kind = kind if kind in ("p25", "nxdn", "trains", "all") else "dmr"
         if kind == "nxdn" and "sdr-trunk-nightly" not in (sdrt_binary() or ""): return {"error": "NXDN needs the SDRTrunk nightly build"}
         DMRSCAN.update(on=True, kind=kind, windows=scan_windows(kind), i=-1, step=max(30, min(600, int(step))), started=time.time(), hops=0)
         r = dmrscan_next()
@@ -1438,7 +1441,7 @@ def dmrscan_tick():
         if not DMRSCAN["on"]: return
         if SDRT["target"] and not sdrt_running() and time.time() - SDRT["started"] > 20: DMRSCAN["on"] = False; dmrscan_persist(); v1.say("DMR scan: SDRTrunk closed - scan stopped"); return
         cap = float(v1.dongle_policy().get("scan_max_min", 90)) * 60
-        if time.time() - DMRSCAN.get("started", time.time()) > cap:                           # (24 Dec 2026) Matt: a scan runs 90 min at most
+        if time.time() - DMRSCAN.get("started", time.time()) > cap and not (v1.overnight().get("on") and v1.overnight().get("cat") in SCAN_DIGITAL):                           # (24 Dec 2026) Matt: a scan runs 90 min at most
             kind = DMRSCAN["kind"]; DMRSCAN["on"] = False; dmrscan_persist()
             v1.say(f"{kind.upper()} scan: {cap/60:.0f} minutes are up - rotation stopped, SDRTrunk stays on {SDRT.get('name') or 'the current system'}")
             return
@@ -2001,6 +2004,7 @@ def overnight_forget_unproven():
 _SEEDS = {"CB": "CB", "FRS/GMRS": "FRS GMRS", "Airport": "All airline", "Ham": "Ham simplex"}
 def section_channels(cat, chans):
     """(31 Dec 2026) a scan of one section listens to that section only: its channels from the list, plus the ones it always has (40 CB, 22 FRS/GMRS, airband, simplex)."""
+    if cat in SCAN_RANGES: return [c for c in chans if SCAN_RANGES[cat][0] <= c[0] < SCAN_RANGES[cat][1]]
     rows = {round(h["mhz"], 4): h for h in state_cached(60).get("hits", [])}
     def has(m):
         h = rows.get(round(m, 4)) or {}; c = h.get("cat") or category({"service": (v1.sdr_scan.service_for(m) or [""])[0], "mhz": m})
@@ -2009,9 +2013,70 @@ def section_channels(cat, chans):
     extra = v1.monitor_list(_SEEDS[cat]) if cat in _SEEDS else [c for c in v1.WALKIES if "MURS" in c[2]] if cat == "MURS" else []
     return out + [c for c in extra if not any(abs(c[0] - x[0]) < 0.002 for x in out)]
 v1.SECTION["fn"] = section_channels
+# (31 Dec 2026) Matt: "create digital scan options as well as analog / uhf / etc." What can be scanned besides the sections of the list: whole analog
+# bands (the sweep, as for a section) and the digital systems (SDRTrunk goes round their windows). All of it runs under the one Start / Stop.
+SCAN_RANGES = {"UHF": (400.0, 520.0), "VHF": (137.0, 174.0), "Airband": (118.0, 137.0)}
+SCAN_DIGITAL = {"All digital": "all", "P25": "p25", "DMR": "dmr", "NXDN": "nxdn", "Trains digital": "trains"}
+import walkie
+def _walkie_tone(mhz, tone):
+    e = bank_load().get(f"{mhz:.4f}")
+    if e is not None: e["tone"] = tone; _bank["dirty"] = True
+walkie.MON.on_tone = _walkie_tone
+def scan_running_now():
+    """what the Start button started is really at work (sweep, FRS / GMRS watch or SDRTrunk rotation)"""
+    cat = v1.overnight().get("cat") or "All"
+    if cat == walkie.CAT: return walkie.MON.view(rev=walkie.MON.rev, since=1e12)["running"]
+    return DMRSCAN["on"] if cat in SCAN_DIGITAL else v1.scan_running()
+def walkie_loop():
+    """The FRS / GMRS scan: the receiver stays on those channels (no sweep) and logs every transmission. It steps aside for a listen and comes back 3 s after."""
+    free = 0
+    while True:
+        time.sleep(0.5)
+        try:
+            want = lambda: bool(v1.overnight().get("on")) and v1.overnight().get("cat") == walkie.CAT
+            def taken():
+                with v1._lock: l = v1._player.get("session") is not None
+                return l or v1.USER_WANTS.is_set() or bool(SDRT["target"]) or os.path.exists(SDRT_FLAG)
+            if not want() or taken() or v1.BG_STATE.get("what"): free = 0; continue
+            free += 1
+            if free < 6 or v1.DONGLE["lost"]: continue
+            free = 0; import channelizer as CH
+            chans = v1.monitor_list("FRS GMRS"); band = walkie.MON.cfg["band"]; v1.take_dongle()
+            v1.BG_STATE.update(what="watching the FRS / GMRS channels", since=time.time()); ses = None
+            try:
+                ses = CH.Channelizer(chans, None, True, "49.6", None, v1.FM_LOG, on_heard=v1.monitor_heard, trusted=v1.trusted_set(chans)); walkie.MON.attach(ses); ses.HOLD = 2.5; n = 0      # nobody is listening: a short wait for the reply, then the other window gets its look
+                while want() and not taken() and ses.alive and walkie.MON.cfg["band"] == band:
+                    time.sleep(0.1); n += 1
+                    if n % 20 == 0: v1.BG_STATE["since"] = time.time()
+                if ses.err and not taken(): v1.say("FRS / GMRS monitor: " + ses.err); time.sleep(5)
+            finally:
+                if ses: ses.stop()
+                v1.BG_STATE["what"] = ""
+                if not taken(): v1.give_dongle_back(0)
+        except Exception as e: v1.say(f"FRS / GMRS monitor: {e!r}"); time.sleep(10)
+__import__("threading").Thread(target=walkie_loop, daemon=True, name="walkie").start()
+_DIGSCAN = {"fail": 0.0, "err": ""}
+def digital_scan_go(cat):
+    r = dmrscan_start(90, SCAN_DIGITAL[cat]); _DIGSCAN.update(fail=time.time() if r.get("error") else 0.0, err=r.get("error") or "")
+    if r.get("error"): v1.say(f"{cat} scan: {r['error']}")
+    return r
+def digital_summary(t0, t1):
+    """the calls SDRTrunk decoded between two moments: how many, in the clear, on how many talkgroups, the latest"""
+    try: log = json.load(open(CALLS_FILE))
+    except Exception: log = []
+    now = dt.datetime.now(); got = []
+    for c in log:
+        try:
+            d = dt.datetime.strptime(f"{now.year} {c['day'].strip()} {c['t']}", "%Y %b %d %H:%M:%S"); d = d.replace(year=now.year - 1) if d > now + dt.timedelta(days=1) else d
+            if t0 - 2 <= d.timestamp() <= t1 + 60: got.append((d.timestamp(), c))
+        except (KeyError, ValueError): pass
+    clear = [(t, c) for t, c in got if not c.get("enc")]; seen = {}
+    for t, c in clear: seen[c["to"]] = (t, c)
+    lst = [{"mhz": c.get("mhz") or 0, "name": call_label(c)["label"], "mode": "digital", "t": t} for t, c in sorted(seen.values(), key=lambda x: -x[0])[:60]]
+    return {"active": len({c["to"] for _, c in got}), "voice": len(clear), "new": 0, "voice_list": lst, "new_list": [], "calls": len(got), "enc": len(got) - len(clear), "groups": len(seen)}
 def scan_key(cat): return ("overnight", "Full") if cat in ("", "All") else (_sweep_key(cat), cat)
 def overnight_start(fresh=False, cat="All"):
-    if cat != "All" and cat not in v1.sdr_scan.CATEGORY_BANDS: raise ValueError(f"no section called {cat}")
+    if cat != "All" and cat not in v1.sdr_scan.CATEGORY_BANDS and cat not in SCAN_RANGES and cat not in SCAN_DIGITAL: raise ValueError(f"no section called {cat}")
     if fresh:
         overnight_stop("starting afresh"); time.sleep(1.5); overnight_forget_unproven()
         _LAST = v1._LAST_SCAN_START; _LAST.update(key=None, t=0.0); _STC.update(val=None, t=0.0)
@@ -2019,15 +2084,27 @@ def overnight_start(fresh=False, cat="All"):
     if DMRSCAN["on"]: DMRSCAN["on"] = False; dmrscan_persist()
     if SDRT["target"] or sdrt_running(): sdrt_stop()
     with v1._lock: playing = v1._player.get("session") is not None
-    if playing: v1._LISTEN[0] += 1; v1.stop_player(); v1.LAST_PLAY.clear()
-    v1.overnight_set(on=True, started=time.time(), stopped=0, cat=cat); v1.give_dongle_back(0)
-    v1.start_scan(*scan_key(cat), "Start pressed on the page, runs until Stop", hours=5); _OVN["t"] = 0
+    if playing and not (cat == walkie.CAT and v1._player.get("session") is walkie.MON.session): v1._LISTEN[0] += 1; v1.stop_player(); v1.LAST_PLAY.clear()      # listening to FRS / GMRS already: go on, the watch takes over afterwards
+    v1.overnight_set(on=True, started=time.time(), stopped=0, cat=cat)
+    if not (cat == walkie.CAT and playing): v1.give_dongle_back(0)
+    _OVN["t"] = 0; _DIGSCAN.update(fail=0.0, err="")
+    if cat == walkie.CAT or cat in SCAN_DIGITAL:
+        stop_sweep()
+        if cat in SCAN_DIGITAL:
+            r = digital_scan_go(cat)
+            if r.get("error"): v1.overnight_set(on=False, stopped=time.time()); raise RuntimeError(r["error"])
+        else: v1.say("scan: FRS / GMRS channels, runs until Stop")
+        return overnight_state()
+    v1.start_scan(*scan_key(cat), "Start pressed on the page, runs until Stop", hours=5)
     return overnight_state()
+def stop_sweep():
+    for pat in ("sdr_scan.py scan", "fastscan.py"): subprocess.call(["pkill", "-f", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.call(["pkill", "-x", "rtl_power"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 def overnight_stop(why="Stop pressed on the page"):
     was = v1.overnight()
     if was.get("on"): v1.overnight_set(on=False, stopped=time.time())
-    for pat in ("sdr_scan.py scan", "fastscan.py"): subprocess.call(["pkill", "-f", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.call(["pkill", "-x", "rtl_power"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if was.get("on") and was.get("cat") in SCAN_DIGITAL and DMRSCAN["on"]: dmrscan_stop()
+    stop_sweep()
     v1.say(f"scan: stopped ({why})"); _OVN["t"] = 0
     return overnight_state()
 def overnight_state():
@@ -2036,16 +2113,18 @@ def overnight_state():
     if not t0: return {"on": False, "started": 0}
     if time.time() - _OVN["t"] > 20 or _OVN["sum"] is None:
         cat = o.get("cat") or "All"; rows = state_cached(20).get("hits", [])
-        if cat == "Digital": rows = [h for h in rows if h.get("cat") == "Digital"]
+        if cat in SCAN_RANGES: rows = [h for h in rows if SCAN_RANGES[cat][0] <= h["mhz"] < SCAN_RANGES[cat][1] and h.get("cat") != "Digital" and h.get("ver") not in ("DIGITAL", "DATA") and not h.get("target")]
+        elif cat == "Digital": rows = [h for h in rows if h.get("cat") == "Digital"]
         else: rows = [h for h in rows if h.get("cat") != "Digital" and h.get("ver") not in ("DIGITAL", "DATA") and not h.get("target") and (cat == "All" or (h.get("uv32") if cat == "UV-32 only" else h.get("cat") == cat))]
         act = [h for h in rows if t0 <= (h.get("heard_ts") or 0) <= t1 + 60 or t0 <= (h.get("voice_ts") or 0) <= t1 + 60]
         voice = sorted([h for h in act if (h.get("voice_ts") or 0) >= t0], key=lambda h: -(h.get("voice_ts") or 0))
         bank = bank_load(); new = [h for h in act if (bank.get(f"{h['mhz']:.4f}") or {}).get("first_heard", 0) >= t0]
         row = lambda h: {"mhz": h["mhz"], "name": h["name"], "mode": h["mode"], "t": h.get("voice_ts") or h.get("heard_ts")}
         _OVN.update(t=time.time(), sum={"active": len(act), "voice": len(voice), "new": len(new), "voice_list": [row(h) for h in voice[:60]], "new_list": [row(h) for h in new[:60]]})
+        if cat in SCAN_DIGITAL: _OVN["sum"] = digital_summary(t0, t1)
     with v1._lock: listening = v1._player.get("session") is not None
-    return dict(_OVN["sum"], on=bool(o.get("on")), cat=o.get("cat") or "All", started=t0, stopped=float(o.get("stopped") or 0), secs=int(t1 - t0), running=v1.scan_running(),
-                paused=bool(o.get("on")) and (listening or bool(SDRT["target"])), dongle_lost=v1.DONGLE["lost"] or not v1.dongle_bus().get("present", True), gain=band_gain())
+    return dict(_OVN["sum"], on=bool(o.get("on")), cat=o.get("cat") or "All", started=t0, stopped=float(o.get("stopped") or 0), secs=int(t1 - t0), running=scan_running_now(), digital=(dmrscan_state() if o.get("on") and o.get("cat") in SCAN_DIGITAL else None),
+                paused=bool(o.get("on")) and (listening or (bool(SDRT["target"]) and not (o.get("cat") in SCAN_DIGITAL and DMRSCAN["on"]))), dongle_lost=v1.DONGLE["lost"] or not v1.dongle_bus().get("present", True), gain=band_gain())
 def band_gain():
     try: import channelizer as CH; return CH.BandGain().g
     except Exception: return {}
@@ -2053,6 +2132,11 @@ def overnight_tick(busy):
     """every 5 s from sweep_when_idle: the overnight scan is started again whenever it has ended (it runs in five-hour files) or died; the bank is brought up to date every 5 min."""
     if not v1.overnight().get("on"): return False
     if time.time() - _OVN["bank"] > 300: _OVN["bank"] = time.time(); state_cached(60)
+    cat = v1.overnight().get("cat") or "All"
+    if cat == walkie.CAT: return True                                              # walkie_loop does it
+    if cat in SCAN_DIGITAL:
+        if not busy and not DMRSCAN["on"] and time.time() - _DIGSCAN["fail"] > 120: digital_scan_go(cat)
+        return True
     if busy or v1.scan_running(): return True
     v1.start_scan(*scan_key(v1.overnight().get("cat") or "All"), "the scan carries on", hours=5); return True
 def sweep_when_idle():
@@ -3211,6 +3295,30 @@ class H2(v1.H):
             t0 = time.time(); st = dict(state_cached()); st["ms"] = int((time.time() - t0) * 1000)
             return self.send(json.dumps(st), "application/json")
         if u.path == "/api/recordings": return self.send(json.dumps(recordings()), "application/json")
+        if u.path == "/api/walkie":                                           # (31 Dec 2026) the FRS / GMRS monitor: channels, waterfall, log, who
+            q = parse_qs(u.query); g = lambda k, d: q.get(k, [d])[0]
+            try:
+                if "name" in q or "key" in q: walkie.MON.rename(g("key", ""), g("name", ""))
+                if "solo" in q: walkie.MON.set_solo(g("solo", "0"))
+                if g("band", "") in ("both", "main", "low"): walkie.MON.set(band=g("band", ""))
+                o = v1.overnight(); v = walkie.MON.view(int(float(g("rev", "-1"))), float(g("since", "0")), min(2000, int(g("n", "200"))))
+                with v1._lock: p = v1._player.get("session")
+                v.update(on=bool(o.get("on")) and o.get("cat") == walkie.CAT, other=(o.get("cat") or "All") if o.get("on") and o.get("cat") != walkie.CAT else "", started=o.get("started") or 0, listening=p is not None, mine=p is not None and p is walkie.MON.session, dongle_lost=v1.DONGLE["lost"] or not v1.dongle_bus().get("present", True))
+                return self.send(json.dumps(v), "application/json")
+            except ValueError as e: return self.send(json.dumps({"error": str(e)}), "application/json")
+        if u.path == "/api/walkie.csv": return self.send(walkie.MON.csv(), "text/csv; charset=utf-8")
+        if u.path == "/api/walkie/clip":
+            f = os.path.basename(parse_qs(u.query).get("f", [""])[0]); p = os.path.join(walkie.DIR, f)
+            if not re.fullmatch(r"\d{8}_\d{6}_ch\d+\.wav", f) or not os.path.exists(p): return self.send("that clip is no longer kept", "text/plain", 404)
+            b = open(p, "rb").read(); m = re.match(r"bytes=(\d+)-(\d*)$", self.headers.get("Range") or "")      # Safari plays nothing that cannot be asked for in parts
+            a, z = (int(m.group(1)), min(int(m.group(2) or len(b) - 1), len(b) - 1)) if m else (0, len(b) - 1)
+            try:
+                self.send_response(206 if m else 200); self.send_header("Content-Type", "audio/wav"); self.send_header("Accept-Ranges", "bytes"); self.send_header("Content-Length", str(z - a + 1))
+                if m: self.send_header("Content-Range", f"bytes {a}-{z}/{len(b)}")
+                self.end_headers(); self.wfile.write(b[a:z + 1])
+            except OSError: self.close_connection = True
+            return
+        if u.path == "/walkie.js": return self.send(open(os.path.join(HERE, "ui", "walkie.js"), encoding="utf-8").read(), "text/javascript; charset=utf-8")
         if u.path == "/api/qso": return self.send(json.dumps(qso_log()), "application/json")
         if u.path == "/api/linked":                                           # (v262)
             nd = parse_qs(u.query).get("node", [""])[0]
@@ -3801,7 +3909,7 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
   <label class="sub" style="display:flex;align-items:center;gap:6px;margin-left:4px" title="scan by itself whenever nobody is using the dongle; yields to the discovery sweep 2 min in every 10">auto <select id="hu-auto" style="font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:4px 6px"><option value="">off</option><option value="Top">Top 20 today</option><option value="All">all heard</option><option value="Walkies">Walkies</option><option value="Ham simplex">Ham simplex (2 m, 70 cm)</option><option value="CB">CB (all 40)</option><option value="Airport">Airport</option><option value="YYZ Arrivals">Pearson arrivals</option><option value="YYZ Departures">Pearson departures</option><option value="Toronto Centre">Toronto Centre (enroute)</option><option value="All airline">All airline (118-137)</option><option value="FRS GMRS">FRS / GMRS (all 22)</option><option value="TTC Etobicoke">TTC Etobicoke (analog)</option><option value="Trains near me">Trains near me (Mimico · Willowbrook · Oakville Sub)</option><option value="Union Station">Union Station (platform ops)</option><option value="CP Etobicoke Yard">CP Rail Etobicoke Yard (freight)</option><option value="GFL Environmental">GFL Environmental (Oakville)</option><option value="Solid Waste Mgmt">Solid Waste Mgmt (Etobicoke)</option><option value="Follow traffic">Follow traffic</option></select></label></div></div>
   <div class="sub" id="hu-lockouts"></div></div>
  <!-- (31 Dec 2026) the long analog scan: one button, and how it is going -->
- <div class="card" id="ovn" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px 16px;margin-bottom:12px"><button id="ovnbtn" class="ghost" style="font-weight:700;min-height:44px;padding:8px 18px">Start scan</button>
+ <div class="card" id="ovn" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px 16px;margin-bottom:12px"><select id="ovntype" aria-label="what to scan" style="min-height:44px;font:inherit;background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:0 10px;max-width:100%"><optgroup label="Analog"><option value="All">All analog</option><option>UHF</option><option>VHF</option><option>Airband</option><option>CB</option><option>FRS/GMRS</option></optgroup><optgroup label="Digital"><option>All digital</option><option>P25</option><option>DMR</option><option>NXDN</option><option value="Trains digital">Trains</option></optgroup></select><button id="ovnbtn" class="ghost" style="font-weight:700;min-height:44px;padding:8px 18px">Start scan</button>
   <div style="flex:1 1 260px;min-width:0"><div id="ovnline" style="font-weight:600">Scan</div><div id="ovnsub" class="sub">Every analog channel - CB, airband, VHF and UHF. No digital. Runs until you stop it.</div></div>
   <button id="ovnmore" class="ghost" style="display:none;min-height:44px">What it heard</button><div id="ovnlist" style="display:none;flex:1 1 100%;max-height:320px;overflow:auto"></div></div>
  <div class="tiles" id="tiles"></div>
@@ -3818,12 +3926,13 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
   <div id="speclegend" class="speclegend"></div>
   <div class="sub" id="spectitle" style="margin-top:4px"></div>
  </div>
- <div class="tabs"><button class="on" data-t="freq">Frequencies</button><button data-t="cb">CB Radio</button><button data-t="dir">Directory</button><button data-t="nets">Nets</button><button data-t="qso">QSO log</button><button data-t="radio">FM Radio</button><button data-t="recs">Recordings <span id="reccount" class="tag"></span></button><button data-t="digital">Digital</button><button data-t="map">Map</button><button data-t="air">Aircraft</button><button data-t="debug">Debug</button></div>
+ <div class="tabs"><button class="on" data-t="freq">Frequencies</button><button data-t="cb">CB Radio</button><button data-t="walkie">FRS / GMRS</button><button data-t="dir">Directory</button><button data-t="nets">Nets</button><button data-t="qso">QSO log</button><button data-t="radio">FM Radio</button><button data-t="recs">Recordings <span id="reccount" class="tag"></span></button><button data-t="digital">Digital</button><button data-t="map">Map</button><button data-t="air">Aircraft</button><button data-t="debug">Debug</button></div>
  <section id="tab-freq">
   <div class="toolbar"><input id="q" type="search" placeholder="Search frequency, callsign, service…"><div id="chips"></div><button id="digtog" class="ghost" style="margin-left:auto;padding:4px 10px;font-size:.82rem;display:none" title="P25 and DMR channels are decoded by SDRTrunk - they play from the Digital tab. Tap to show or hide them in this list (a search always finds them)."></button><input id="hidecont" type="checkbox" checked hidden></div>
   <div id="secrow" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 12px"><button id="secbtn" class="ghost" style="min-height:42px;font-weight:700">Scan</button><span class="sub" id="secnote" style="flex:1 1 220px"></span></div>
   <div class="tablewrap"><table><thead><tr><th style="cursor:default"></th><th data-k="rank" data-t="n">#</th><th data-k="mhz" data-t="n">MHz</th><th data-k="name" data-t="s">Name</th><th data-k="vrank" data-t="n">Voice</th><th data-k="cat" data-t="s">Category</th><th data-k="service" data-t="s">Service</th><th data-k="mode" data-t="s">Mode</th><th data-k="snr" data-t="n">Signal</th><th data-k="busy" data-t="n">Busy</th><th data-k="recent" data-t="n">Activity</th><th data-k="heard_sort" data-t="n" class="desc" title="voice actually heard comes first (Monitor, the voice check, a listen, a decoded call); below that, when the sweep last saw a signal">Last heard</th><th data-k="tone" data-t="s">Tone</th><th data-k="uv32" data-t="n">Radio</th></tr></thead><tbody id="rows"></tbody></table><div class="empty" id="empty" style="display:none">Nothing above the noise floor yet - the first band takes a few minutes.</div><div id="morerow" style="display:none;text-align:center;padding:10px"><button class="ghost" id="morebtn">Show 20 more</button> <button class="ghost" id="allbtn">Show all</button> <span class="sv" id="morenote"></span></div></div>
  </section>
+ <section id="tab-walkie" style="display:none"></section>
  <section id="tab-cb" style="display:none"><div class="card" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px"><button id="cball" class="ghost" style="min-height:44px;font-weight:700">▶ Listen to all 40</button><button id="cbscan" class="ghost" style="min-height:44px;font-weight:700">Scan CB only</button><span class="sub" id="cbnote" style="flex:1 1 200px"></span></div>
   <div id="cbgrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:12px"></div></section>
  <section id="tab-dir" style="display:none"><div class="toolbar"><input id="dq" type="search" placeholder="Search the directory: tower, VE3, GMRS, marine…"><span class="sub" style="color:var(--mute)">Every known channel - press ▶ to tune it whether or not the scan has heard it yet.</span></div>
@@ -3913,7 +4022,7 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
 <div class="drawer" id="drawer"><button class="close ghost" onclick="closeDrawer()">✕</button><div id="dinfo"><h3 id="dfreq">—</h3><div class="sub" id="dname"></div><div class="btns" style="margin-bottom:12px"><button class="pri" id="dplay">▶ Listen</button><button class="ghost" id="dalert" title="notify me whenever this channel is heard">🔔 Alert me</button><button class="ghost" id="dforget" title="remove this channel from the bank (it comes back if heard again)">Forget</button><button class="ghost" id="dwide" title="squelch opens on weaker audio and hangs 2.5 s on this channel (for expected transmissions)">open more</button></div><ul id="dlines"></ul><div id="dhist"></div><div id="drecs"></div></div><div id="dair" style="display:none"></div><div id="dactive" style="display:none"><h3>Active voice channels</h3><div class="sub">every channel with voice in the last 30 minutes, most active first</div><table class="alist"><thead><tr><th></th><th>MHz</th><th>Channel</th><th>Last heard</th><th>Activity 30 min</th><th>Signal</th></tr></thead><tbody id="alist"></tbody></table></div></div>
 <div class="toast" id="toast"></div>
 </div>
-<script src="/pcm_player.js"></script>
+<script src="/pcm_player.js"></script><script src="/walkie.js" defer></script>
 <script>
 const $=s=>document.querySelector(s);const $$=s=>[...document.querySelectorAll(s)];
 let S={hits:[]},rowsByMhz=new Map(),sortK='heard_sort',sortDir=-1,sortT='n',filter='All',query='',mode='scan',tab='freq';
@@ -4067,6 +4176,7 @@ function render(){
  const st=$('#status');st.className='pill '+(S.running?(S.paused?'pause':'run'):(S.paused?'pause':'dead'));st.lastElementChild.textContent=S.running?(S.paused?'PAUSED FOR LISTENING':'SCANNING'):(S.paused?'SCAN PAUSED - LISTENING':'SCAN STOPPED');
  const en=$('#engine');const act=S.bands.find(b=>b.active);{const db=$('#dbanner');if(S.dongle_flat){db.style.display='';db.innerHTML='&#9888; DONGLE NOT RECEIVING - '+esc(S.dongle_flat)+'.<br>Unplug it, wait 10 seconds, plug it into a USB port directly on the Mac mini (not the dock). The sweep resumes by itself.';}else db.style.display='none';}const usb=S.usb_errors||0;en.className='pill '+((usb||S.dongle_lost)?'pause':'run');en.title=S.background_last||'';en.lastElementChild.textContent=S.dongle_lost?'dongle: NOT RESPONDING - reconnect it (auto-resume)':'dongle: '+(S.player&&S.player.mhz?(S.player.mhz===1?'monitor (channelizer)':'listening '+fmt(S.player.mhz)):(S.background?S.background:(act?'sweeping '+act.band:'idle')))+(usb?' · '+usb+' USB errors':'');
  st.lastElementChild.textContent=S.running?(S.paused?(S.background?'PAUSED - '+S.background.split(':')[0].toUpperCase():(S.player&&S.player.mhz?'PAUSED FOR LISTENING':'PAUSED')):'SCANNING'):(S.paused?'SCAN PAUSED - LISTENING':'SCAN STOPPED');
+ if(/^watching the FRS/.test(S.background||'')){st.className='pill run';st.lastElementChild.textContent='WATCHING FRS / GMRS';}
  const nm=S.paused||S.player.mhz?'listen':'scan';if(nm!==mode){mode=nm;paintMode();}
  const voice=S.hits.filter(h=>!h.cont&&h.ver!=='DIGITAL'&&h.age_min!=null&&h.age_min<=30);const uv=voice.filter(h=>h.uv32).length;
  // strongest / busiest only among channels that are KNOWN voice (airport, repeater, FRS tables) or auditioned as voice - never a bare carrier
@@ -4131,7 +4241,7 @@ $('#q').oninput=e=>{query=e.target.value.trim().toLowerCase();renderRows();};
 $('#morebtn').onclick=()=>{ROWCAP+=20;renderRows();};$('#allbtn').onclick=()=>{ROWCAP=100000;renderRows();};
 $('#hidecont').checked=hideCont;$('#hidecont').onchange=e=>{hideCont=e.target.checked;try{localStorage.setItem('hidecont',hideCont?'1':'0');}catch(x){}renderRows();};
 /* ---------- tabs ---------- */
-$$('.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;$$('.tabs button').forEach(x=>x.classList.toggle('on',x===b));['freq','cb','dir','nets','qso','radio','recs','digital','map','air','debug'].forEach(t=>$('#tab-'+t).style.display=t===tab?'':'none');if(tab==='cb')cbPaint();if(tab==='qso')loadQso();if(tab==='nets'){renderNets();loadNets();}if(tab==='air'){loadAir();loadAirToday();}if(tab==='digital'){loadDigital();loadRotation();}if(tab==='map')loadMap();if(tab==='dir')loadDir();if(tab==='recs')loadRecs();if(tab==='debug')loadDebug();if(tab==='radio')loadRadio();});
+$$('.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;$$('.tabs button').forEach(x=>x.classList.toggle('on',x===b));['freq','cb','walkie','dir','nets','qso','radio','recs','digital','map','air','debug'].forEach(t=>$('#tab-'+t).style.display=t===tab?'':'none');if(tab==='cb')cbPaint();if(tab==='walkie'&&window.walkieOpen)walkieOpen();if(tab==='qso')loadQso();if(tab==='nets'){renderNets();loadNets();}if(tab==='air'){loadAir();loadAirToday();}if(tab==='digital'){loadDigital();loadRotation();}if(tab==='map')loadMap();if(tab==='dir')loadDir();if(tab==='recs')loadRecs();if(tab==='debug')loadDebug();if(tab==='radio')loadRadio();});
 let dSortK='snr',dSortDir=-1,dSortT='n';
 $$('th[data-dk]').forEach(th=>th.onclick=()=>{if(dSortK===th.dataset.dk)dSortDir=-dSortDir;else{dSortK=th.dataset.dk;dSortT=th.dataset.dt;dSortDir=dSortT==='n'?-1:1;}$$('th[data-dk]').forEach(x=>{x.classList.remove('asc','desc');if(x.dataset.dk===dSortK)x.classList.add(dSortDir>0?'asc':'desc');});if(DIR)renderDir();});
 let DIR=null;async function loadDir(){if(!DIR)DIR=await (await fetch('/api/directory')).json();renderDir();}
@@ -4395,11 +4505,13 @@ function play(mhz,md,name){P.play(mhz,md,name);}function stopAll(){P.stop();}
 let OVN=null,OVNB=false;
 function ovnDur(s){const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+' h '+m+' min':m+' min';}
 function ovnClock(t){return new Date(t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}
-function ovnWhat(c){return !c||c==='All'?'all analog channels':c==='UV-32 only'?'the UV-32 range':c;}
+const OVNDIG=['All digital','P25','DMR','NXDN','Trains digital'];let OVNT=false;      // OVNT: a type was picked since the last start / stop
+function ovnWhat(c){return !c||c==='All'?'all analog channels':c==='UV-32 only'?'the UV-32 range':c==='All digital'?'all digital systems':c==='Trains digital'?'the digital train radios':c;}
+function ovnDig(o){const d=o.digital;return d?(d.on?(d.name||'')+' \u00b7 window '+d.window+' of '+d.windows+(d.running?' \u00b7 '+d.left+' s left':' \u00b7 SDRTrunk starting'):'SDRTrunk starting'):'';}
 function ovnBtn(b,on,txt){b.disabled=OVNB;b.textContent=txt;b.style.background=on?'#e5484d':'var(--acc)';b.style.color=on?'#fff':'#04130a';b.style.borderColor='transparent';}
-function ovnPaint(){const o=OVN;if(!o)return;const on=!!o.on,sc=filter||'All';if(!OVNB)ovnBtn($('#ovnbtn'),on,on?'\u25a0 Stop scan':'\u25b6 Start scan');
+function ovnPaint(){const o=OVN;if(!o)return;const on=!!o.on,sc=filter||'All';const ty=$('#ovntype');if(on&&!OVNT&&[...ty.options].some(x=>x.value===(o.cat||'All')))ty.value=o.cat||'All';const same=on&&(!OVNT||ty.value===(o.cat||'All')),isD=OVNDIG.includes(o.cat);if(!OVNB)ovnBtn($('#ovnbtn'),same,same?'\u25a0 Stop scan':on?'\u25b6 Switch scan':'\u25b6 Start scan');
  if(o.started){$('#ovnline').textContent=on?(o.dongle_lost?'Waiting for the dongle':o.paused?'Paused while you listen':o.running?'Scanning '+ovnWhat(o.cat)+' since '+ovnClock(o.started)+' \u00b7 '+ovnDur(o.secs):'Starting\u2026'):'Last scan \u00b7 '+ovnWhat(o.cat)+' \u00b7 '+ovnClock(o.started)+' to '+ovnClock(o.stopped)+' \u00b7 '+ovnDur(o.secs);
-  $('#ovnsub').textContent=o.active+(o.cat==='Digital'?' digital':' analog')+' channels active \u00b7 '+o.voice+' with voice \u00b7 '+o.new+' new';}
+  $('#ovnsub').textContent=isD?(on&&!o.paused?ovnDig(o)+' \u00b7 ':'')+(o.calls||0)+' calls, '+(o.calls-o.enc||0)+' in the clear on '+(o.groups||0)+' talkgroups':o.active+(o.cat==='Digital'?' digital':' analog')+' channels active \u00b7 '+o.voice+' with voice \u00b7 '+o.new+' new';}
  const mine=on&&(o.cat||'All')===sc;if(!OVNB)ovnBtn($('#secbtn'),mine,mine?'\u25a0 Stop scan':'\u25b6 Scan '+(sc==='All'?'all':(sc==='UV-32 only'?'UV-32 range':sc+' only')));
  $('#secnote').textContent=mine?'Scanning '+ovnWhat(sc)+' \u00b7 '+ovnDur(o.secs)+' \u00b7 '+o.active+' active, '+o.voice+' with voice':on?'Now scanning '+ovnWhat(o.cat)+'. This switches it to '+ovnWhat(sc)+'.':sc==='All'?'Every analog channel, no digital. Runs until you stop it.':sc==='Digital'?'Finds which digital channels are on the air. To hear them, use the Digital tab.':'Scans and listens for voices on '+ovnWhat(sc)+' only. Runs until you stop it.';
  const cb=on&&o.cat==='CB';if(!OVNB)ovnBtn($('#cbscan'),cb,cb?'\u25a0 Stop scan':'\u25b6 Scan CB only');$('#cbnote').textContent=cb?'Scanning CB \u00b7 '+ovnDur(o.secs)+' \u00b7 '+o.active+' active, '+o.voice+' with voice':'';
@@ -4408,8 +4520,9 @@ function ovnList(){const o=OVN,sec=(t,l)=>l.length?'<div class="sub" style="marg
  $('#ovnlist').innerHTML=sec('Voice heard, newest first',o.voice_list||[])+sec('New: never heard before',o.new_list||[]);}
 async function ovnLoad(){try{const o=await (await fetch('/api/overnight',{cache:'no-store'})).json();if(!o.error&&!OVNB){OVN=o;ovnPaint();}}catch(e){}}
 async function scanGo(on,cat,btn){if(OVNB||!OVN)return;OVNB=true;['#ovnbtn','#secbtn','#cbscan'].forEach(x=>$(x).disabled=true);btn.textContent=on?'Starting\u2026':'Stopping\u2026';if(on&&P.cur){P.seq++;P.cur=null;P.sdrtOn=false;if(P.abort){P.abort.abort();P.abort=null;}PCMOUT.reset();P.paint();}
- try{const o=await (await fetch('/api/overnight?on='+(on?1:0)+'&cat='+encodeURIComponent(cat))).json();if(o.error)toast(o.error);else{OVN=o;toast(on?'Scanning '+ovnWhat(cat):'Scan stopped');}}catch(e){toast('no answer from the scanner');}OVNB=false;ovnPaint();}
-$('#ovnbtn').onclick=e=>scanGo(!(OVN&&OVN.on),'All',e.target);
+ try{const o=await (await fetch('/api/overnight?on='+(on?1:0)+'&cat='+encodeURIComponent(cat))).json();if(o.error)toast(o.error);else{OVN=o;OVNT=false;toast(on?'Scanning '+ovnWhat(cat):'Scan stopped');}}catch(e){toast('no answer from the scanner');}OVNB=false;ovnPaint();}
+$('#ovnbtn').onclick=e=>{const t=$('#ovntype').value,stop=OVN&&OVN.on&&(!OVNT||t===(OVN.cat||'All'));scanGo(!stop,t,e.target);};
+$('#ovntype').onchange=()=>{OVNT=true;ovnPaint();if(!(OVN&&OVN.on))$('#ovnline').textContent='Ready to scan '+ovnWhat($('#ovntype').value);};
 $('#secbtn').onclick=e=>scanGo(!(OVN&&OVN.on&&(OVN.cat||'All')===filter),filter,e.target);
 $('#cbscan').onclick=e=>scanGo(!(OVN&&OVN.on&&OVN.cat==='CB'),'CB',e.target);
 $('#ovnmore').onclick=()=>{const l=$('#ovnlist'),sh=l.style.display==='none';l.style.display=sh?'':'none';$('#ovnmore').textContent=sh?'Hide':'What it heard';if(sh)ovnList();};
