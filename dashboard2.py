@@ -2036,7 +2036,7 @@ def walkie_loop():
             want = lambda: bool(v1.overnight().get("on")) and v1.overnight().get("cat") == walkie.CAT
             def taken():
                 with v1._lock: l = v1._player.get("session") is not None
-                return l or v1.USER_WANTS.is_set() or bool(SDRT["target"]) or os.path.exists(SDRT_FLAG)
+                return l or v1.USER_WANTS.is_set() or bool(SDRT["target"]) or os.path.exists(SDRT_FLAG) or bool(globals().get("snowcheck") and snowcheck.CHK.state["busy"])   # the snow check borrows the receiver for under a minute
             if not want() or taken() or v1.BG_STATE.get("what"): free = 0; continue
             free += 1
             if free < 6 or v1.DONGLE["lost"]: continue
@@ -2055,6 +2055,45 @@ def walkie_loop():
                 if not taken(): v1.give_dongle_back(0)
         except Exception as e: v1.say(f"FRS / GMRS monitor: {e!r}"); time.sleep(10)
 __import__("threading").Thread(target=walkie_loop, daemon=True, name="walkie").start()
+# (31 Dec 2026) SNOW CHECK. Matt: "monitor digital frequencies quickly at times of snowfall to pinpoint the ones that are ... active, if they are active, we'll
+# launch SDRtrunk to validate/record the audio". snowcheck.py does the looking (five tunings, a few seconds each, power only); this thread gives it the
+# receiver: when Matt presses the key, and - with "by itself when it snows" on - one pass every 20 minutes while snow is falling. It never takes the receiver
+# from somebody who is listening or from SDRTrunk; a background watch (FRS / GMRS, a sweep) steps aside for it and goes on afterwards.
+import snowcheck
+def snow_loop():
+    time.sleep(5); CK = snowcheck.CHK; st = CK.state; t_wx = 0.0; falling = False
+    while True:
+        time.sleep(1)
+        try:
+            now = time.time()
+            if CK.cfg.get("auto") and not st["want"] and now - t_wx > 600:
+                t_wx = now; falling = snowcheck.snowing(snowcheck.weather(HOME_LL[0], HOME_LL[1]))
+            auto = bool(CK.cfg.get("auto")) and falling and now - st["t_auto"] > 1200
+            if not (st["want"] or auto): continue
+            with v1._lock: listening = v1._player.get("session") is not None
+            if listening or v1.USER_WANTS.is_set() or SDRT["target"] or os.path.exists(SDRT_FLAG) or v1.DONGLE["lost"]:
+                if st["want"]: st.update(want=False, err="the receiver is in use (a listen or SDRTrunk) - stop that first, then run the check" if not v1.DONGLE["lost"] else "the dongle is not there")
+                continue
+            by_hand = st["want"]; st.update(busy=True, want=False, err="", step="waiting for the receiver"); st["t_auto"] = now
+            import channelizer as CH
+            try:
+                for _ in range(40):                                            # a background watch lets go within a second or two
+                    if not v1.BG_STATE.get("what"): break
+                    time.sleep(0.25)
+                v1.take_dongle(); v1.BG_STATE.update(what="snow check: looking at the snow and road networks", since=time.time())
+                stop = lambda: v1.USER_WANTS.is_set() or bool(SDRT["target"])  # Matt presses play: the check ends at once, nothing kept
+                p = CK.run(lambda hz: CH.RtlTcp(hz, 496, v1.FM_LOG), secs=8.0 if by_hand else 6.0, lat=HOME_LL[0], lon=HOME_LL[1], stop=stop)
+                if p:
+                    v = CK.view(); busy = [f"{s['name']} ({s['talk']} voice channels, {s['talk_secs']:.0f} s)" for s in v["systems"] if s["talk"]]
+                    v1.say("snow check" + (" (snowing)" if p.get("snow") else "") + ": " + ("; ".join(busy) if busy else "no voice channel keyed") +
+                           " | control channels heard: " + (", ".join(s["key"] for s in v["systems"] if s["reach"]) or "none"))
+            except Exception as e: st["err"] = str(e)[:200]; v1.say(f"snow check: {e!r}")
+            finally:
+                st.update(busy=False, step=""); v1.BG_STATE["what"] = ""
+                with v1._lock: listening = v1._player.get("session") is not None
+                if not (listening or v1.USER_WANTS.is_set() or SDRT["target"]): v1.give_dongle_back(0)
+        except Exception as e: v1.say(f"snow check loop: {e!r}"); time.sleep(10)
+__import__("threading").Thread(target=snow_loop, daemon=True, name="snowcheck").start()
 _DIGSCAN = {"fail": 0.0, "err": ""}
 def digital_scan_go(cat):
     r = dmrscan_start(90, SCAN_DIGITAL[cat]); _DIGSCAN.update(fail=time.time() if r.get("error") else 0.0, err=r.get("error") or "")
@@ -3306,6 +3345,12 @@ class H2(v1.H):
                 v.update(on=bool(o.get("on")) and o.get("cat") == walkie.CAT, other=(o.get("cat") or "All") if o.get("on") and o.get("cat") != walkie.CAT else "", started=o.get("started") or 0, listening=p is not None, mine=p is not None and p is walkie.MON.session, dongle_lost=v1.DONGLE["lost"] or not v1.dongle_bus().get("present", True))
                 return self.send(json.dumps(v), "application/json")
             except ValueError as e: return self.send(json.dumps({"error": str(e)}), "application/json")
+        if u.path == "/api/snow":                                             # (31 Dec 2026) the snow check: run=1 asks for a pass, auto=0|1 sets "by itself when it snows"
+            q = parse_qs(u.query)
+            if "auto" in q: snowcheck.CHK.set(auto=q["auto"][0] == "1")
+            if q.get("run", [""])[0] == "1" and not snowcheck.CHK.state["busy"]: snowcheck.CHK.state.update(want=True, err="")
+            return self.send(json.dumps(snowcheck.CHK.view()), "application/json")
+        if u.path == "/snow.js": return self.send(open(os.path.join(HERE, "ui", "snow.js"), encoding="utf-8").read(), "text/javascript; charset=utf-8")
         if u.path == "/api/walkie.csv": return self.send(walkie.MON.csv(), "text/csv; charset=utf-8")
         if u.path == "/api/walkie/clip":
             f = os.path.basename(parse_qs(u.query).get("f", [""])[0]); p = os.path.join(walkie.DIR, f)
@@ -3926,13 +3971,14 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
   <div id="speclegend" class="speclegend"></div>
   <div class="sub" id="spectitle" style="margin-top:4px"></div>
  </div>
- <div class="tabs"><button class="on" data-t="freq">Frequencies</button><button data-t="cb">CB Radio</button><button data-t="walkie">FRS / GMRS</button><button data-t="dir">Directory</button><button data-t="nets">Nets</button><button data-t="qso">QSO log</button><button data-t="radio">FM Radio</button><button data-t="recs">Recordings <span id="reccount" class="tag"></span></button><button data-t="digital">Digital</button><button data-t="map">Map</button><button data-t="air">Aircraft</button><button data-t="debug">Debug</button></div>
+ <div class="tabs"><button class="on" data-t="freq">Frequencies</button><button data-t="cb">CB Radio</button><button data-t="walkie">FRS / GMRS</button><button data-t="snow">Snow</button><button data-t="dir">Directory</button><button data-t="nets">Nets</button><button data-t="qso">QSO log</button><button data-t="radio">FM Radio</button><button data-t="recs">Recordings <span id="reccount" class="tag"></span></button><button data-t="digital">Digital</button><button data-t="map">Map</button><button data-t="air">Aircraft</button><button data-t="debug">Debug</button></div>
  <section id="tab-freq">
   <div class="toolbar"><input id="q" type="search" placeholder="Search frequency, callsign, service…"><div id="chips"></div><button id="digtog" class="ghost" style="margin-left:auto;padding:4px 10px;font-size:.82rem;display:none" title="P25 and DMR channels are decoded by SDRTrunk - they play from the Digital tab. Tap to show or hide them in this list (a search always finds them)."></button><input id="hidecont" type="checkbox" checked hidden></div>
   <div id="secrow" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 12px"><button id="secbtn" class="ghost" style="min-height:42px;font-weight:700">Scan</button><span class="sub" id="secnote" style="flex:1 1 220px"></span></div>
   <div class="tablewrap"><table><thead><tr><th style="cursor:default"></th><th data-k="rank" data-t="n">#</th><th data-k="mhz" data-t="n">MHz</th><th data-k="name" data-t="s">Name</th><th data-k="vrank" data-t="n">Voice</th><th data-k="cat" data-t="s">Category</th><th data-k="service" data-t="s">Service</th><th data-k="mode" data-t="s">Mode</th><th data-k="snr" data-t="n">Signal</th><th data-k="busy" data-t="n">Busy</th><th data-k="recent" data-t="n">Activity</th><th data-k="heard_sort" data-t="n" class="desc" title="voice actually heard comes first (Monitor, the voice check, a listen, a decoded call); below that, when the sweep last saw a signal">Last heard</th><th data-k="tone" data-t="s">Tone</th><th data-k="uv32" data-t="n">Radio</th></tr></thead><tbody id="rows"></tbody></table><div class="empty" id="empty" style="display:none">Nothing above the noise floor yet - the first band takes a few minutes.</div><div id="morerow" style="display:none;text-align:center;padding:10px"><button class="ghost" id="morebtn">Show 20 more</button> <button class="ghost" id="allbtn">Show all</button> <span class="sv" id="morenote"></span></div></div>
  </section>
  <section id="tab-walkie" style="display:none"></section>
+ <section id="tab-snow" style="display:none"></section>
  <section id="tab-cb" style="display:none"><div class="card" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px"><button id="cball" class="ghost" style="min-height:44px;font-weight:700">▶ Listen to all 40</button><button id="cbscan" class="ghost" style="min-height:44px;font-weight:700">Scan CB only</button><span class="sub" id="cbnote" style="flex:1 1 200px"></span></div>
   <div id="cbgrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:12px"></div></section>
  <section id="tab-dir" style="display:none"><div class="toolbar"><input id="dq" type="search" placeholder="Search the directory: tower, VE3, GMRS, marine…"><span class="sub" style="color:var(--mute)">Every known channel - press ▶ to tune it whether or not the scan has heard it yet.</span></div>
@@ -4022,7 +4068,7 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
 <div class="drawer" id="drawer"><button class="close ghost" onclick="closeDrawer()">✕</button><div id="dinfo"><h3 id="dfreq">—</h3><div class="sub" id="dname"></div><div class="btns" style="margin-bottom:12px"><button class="pri" id="dplay">▶ Listen</button><button class="ghost" id="dalert" title="notify me whenever this channel is heard">🔔 Alert me</button><button class="ghost" id="dforget" title="remove this channel from the bank (it comes back if heard again)">Forget</button><button class="ghost" id="dwide" title="squelch opens on weaker audio and hangs 2.5 s on this channel (for expected transmissions)">open more</button></div><ul id="dlines"></ul><div id="dhist"></div><div id="drecs"></div></div><div id="dair" style="display:none"></div><div id="dactive" style="display:none"><h3>Active voice channels</h3><div class="sub">every channel with voice in the last 30 minutes, most active first</div><table class="alist"><thead><tr><th></th><th>MHz</th><th>Channel</th><th>Last heard</th><th>Activity 30 min</th><th>Signal</th></tr></thead><tbody id="alist"></tbody></table></div></div>
 <div class="toast" id="toast"></div>
 </div>
-<script src="/pcm_player.js"></script><script src="/walkie.js" defer></script>
+<script src="/pcm_player.js"></script><script src="/walkie.js" defer></script><script src="/snow.js" defer></script>
 <script>
 const $=s=>document.querySelector(s);const $$=s=>[...document.querySelectorAll(s)];
 let S={hits:[]},rowsByMhz=new Map(),sortK='heard_sort',sortDir=-1,sortT='n',filter='All',query='',mode='scan',tab='freq';
@@ -4241,7 +4287,7 @@ $('#q').oninput=e=>{query=e.target.value.trim().toLowerCase();renderRows();};
 $('#morebtn').onclick=()=>{ROWCAP+=20;renderRows();};$('#allbtn').onclick=()=>{ROWCAP=100000;renderRows();};
 $('#hidecont').checked=hideCont;$('#hidecont').onchange=e=>{hideCont=e.target.checked;try{localStorage.setItem('hidecont',hideCont?'1':'0');}catch(x){}renderRows();};
 /* ---------- tabs ---------- */
-$$('.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;$$('.tabs button').forEach(x=>x.classList.toggle('on',x===b));['freq','cb','walkie','dir','nets','qso','radio','recs','digital','map','air','debug'].forEach(t=>$('#tab-'+t).style.display=t===tab?'':'none');if(tab==='cb')cbPaint();if(tab==='walkie'&&window.walkieOpen)walkieOpen();if(tab==='qso')loadQso();if(tab==='nets'){renderNets();loadNets();}if(tab==='air'){loadAir();loadAirToday();}if(tab==='digital'){loadDigital();loadRotation();}if(tab==='map')loadMap();if(tab==='dir')loadDir();if(tab==='recs')loadRecs();if(tab==='debug')loadDebug();if(tab==='radio')loadRadio();});
+$$('.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;$$('.tabs button').forEach(x=>x.classList.toggle('on',x===b));['freq','cb','walkie','snow','dir','nets','qso','radio','recs','digital','map','air','debug'].forEach(t=>$('#tab-'+t).style.display=t===tab?'':'none');if(tab==='cb')cbPaint();if(tab==='walkie'&&window.walkieOpen)walkieOpen();if(tab==='qso')loadQso();if(tab==='nets'){renderNets();loadNets();}if(tab==='air'){loadAir();loadAirToday();}if(tab==='digital'){loadDigital();loadRotation();}if(tab==='map')loadMap();if(tab==='dir')loadDir();if(tab==='recs')loadRecs();if(tab==='debug')loadDebug();if(tab==='radio')loadRadio();});
 let dSortK='snr',dSortDir=-1,dSortT='n';
 $$('th[data-dk]').forEach(th=>th.onclick=()=>{if(dSortK===th.dataset.dk)dSortDir=-dSortDir;else{dSortK=th.dataset.dk;dSortT=th.dataset.dt;dSortDir=dSortT==='n'?-1:1;}$$('th[data-dk]').forEach(x=>{x.classList.remove('asc','desc');if(x.dataset.dk===dSortK)x.classList.add(dSortDir>0?'asc':'desc');});if(DIR)renderDir();});
 let DIR=null;async function loadDir(){if(!DIR)DIR=await (await fetch('/api/directory')).json();renderDir();}

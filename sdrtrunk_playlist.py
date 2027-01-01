@@ -25,6 +25,11 @@ P25_SITES = [
     ("North Simulcast", False, [770.43125, 770.50625, 770.75625, 770.80625]),
     ("East Simulcast",  False, [770.53125, 770.60625, 770.78125, 770.88125]),
     ("PATH / TTC Subway", False, [868.1625, 868.225, 868.625, 868.7125]),
+    # (31 Dec 2026) Toronto Hydro's P25 Phase 2 network at 900 MHz. RadioReference (sid 8786): "used by Toronto Hydro and the City of Toronto Works,
+    # Transportation, Roads, Solid Waste groups"; ISED licenses it to "Toronto Hydro-Electric System Limited and City of Toronto (works)" on six sites,
+    # one at 1300 Islington Ave. Its four control channels; the voice channels (936.6375-938.400) are inside the same 2.4 MHz. Hydro's own talkgroups
+    # are listed as encrypted - whether the City's are is what opening this will show.
+    ("City Works + Toronto Hydro (900 MHz)", False, [938.4125, 938.425, 938.4375, 938.45]),
     # (v157) West + South + North + East are one P25 trunked system (Toronto Fire + Paramedics, WACN BEE00/3C2) on four simulcast
     # sites; all 16 of their frequencies span only 1.625 MHz, which fits in one 2.4 MHz dongle window - so one channel definition
     # with every site's control/traffic frequency hears whichever site is actually carrying the call, instead of just one site at a
@@ -52,8 +57,13 @@ GO_LAKESHORE_GROUPS = {
     "GO Rail Yard (Willowbrook)": {245, 247, 248},
 }
 GO_LAKESHORE_TGS = {tg for s in GO_LAKESHORE_GROUPS.values() for tg in s}
-SITE_SYSTEM = {"Metrolinx Central": ("Metrolinx / GO Transit", "Metrolinx")}
-SITE_LABEL = {"Metrolinx Central": "GO Transit / Metrolinx (P25) - Willowbrook Yard, Union Station (USRC), GO dispatch, trains"}
+SITE_SYSTEM = {"Metrolinx Central": ("Metrolinx / GO Transit", "Metrolinx"), "City Works + Toronto Hydro (900 MHz)": ("City Works / Toronto Hydro", "CityWorks")}
+SITE_LABEL = {"Metrolinx Central": "GO Transit / Metrolinx (P25) - Willowbrook Yard, Union Station (USRC), GO dispatch, trains",
+              "City Works + Toronto Hydro (900 MHz)": "City Works, Transportation, Roads + Toronto Hydro (P25, 900 MHz) - Hydro is encrypted; the City's groups are being checked"}
+# (31 Dec 2026) Fleet Connect, a rented-airtime network: the talkgroups RadioReference (sid 7079) lists for snow, and the four a forum post of 2021 gave for the
+# provincial highway crews. Names as listed - none of them is confirmed by ear here yet.
+FLEET_CONNECT = {22220: "Snow Clearing, Toronto", 22031: "Snow Clearing", 24017: "Snow Clearing", 24123: "Snow Clearing", 24140: "Snow Clearing, Mississauga supervisors",
+                 23112: "Highway maintenance (reported)", 23113: "Highway maintenance (reported)", 23114: "Highway maintenance (reported)", 23115: "Highway maintenance (reported)"}
 # Metrolinx talkgroups: RadioReference sid 4579 as read on 11 Nov 2026 - id: (name shown, what it is). (E) = encrypted: shown, silent.
 # (v192) The March 2025 table that stood here had the USRC group shifted by one (501 was called "USRC 2"; it is USRC 1, 500 is the
 # all-call), placeholder names for the bus and facilities groups ("Bus Ops 13" = supervisors, "Facilities 1" = East Maintenance
@@ -187,6 +197,8 @@ DMR_TRUNKED = [
     ("ROADS Toronto - Scarborough site (SNOWTO east: Ellesmere Yard, Winter Maintenance Scarborough) - DMR Cap Max", 937.0500,
      [937.0500, 937.0750, 939.1875, 939.2125]),
     ("Billy Bishop airport ops (DMR Tier III) - Toronto Island", 454.0375, [454.0375, 461.2375]),
+    # (31 Dec 2026) its second channel is 2.65 MHz from the control channel - more than one dongle sees at once, so calls sent there are named in the call log but not heard
+    ("Fleet Connect Toronto (rented network: snow clearing contractors, highway maintenance) - DMR Connect Plus, CN Tower", 451.5125, [451.5125, 454.1625]),
 ]
 DMR_LINKED = {939.1375: [937.0500]}      # (19 Dec 2026) starting ROADS (CN Tower) also starts its Scarborough site in the same run
 def dmr_linked(cc): return [c for p, kids in DMR_LINKED.items() for c in kids if abs(p - cc) < 0.0001]
@@ -408,12 +420,13 @@ def build(extra_cc=None, enable=None, prio=None, nxdn_ok=None):
         x.append(alias(("SNOWTO - " if snow and not n.startswith("Winter") else "") + n, "ROADS Toronto - plows + salt (SNOWTO)" if snow else "City services (DMR)", tg,
                        -256 if snow else -8355712, 1 if snow else None, lst="CityDMR").replace('protocol="APCO25"', 'protocol="DMR"'))
     for tg, n in BILLY_BISHOP.items(): x.append(alias(n, "Billy Bishop airport", tg, -8355712, None, lst="BillyBishop").replace('protocol="APCO25"', 'protocol="DMR"'))
+    for tg, n in FLEET_CONNECT.items(): x.append(alias(n, "Fleet Connect - snow + highways", tg, -256, 1, lst="FleetConnect").replace('protocol="APCO25"', 'protocol="DMR"'))
     ua = user_dmr_aliases()
     for k, tgs in sorted(ua.items()):                                                 # (v145) the person's own talkgroup names, per channel
         for tg, n in tgs.items():
             try: x.append(alias(n, f"DMR {k}", int(tg), -16744448, None, lst=f"DMR {k}").replace('protocol="APCO25"', 'protocol="DMR"'))
             except ValueError: pass
-    for lst, proto in [("Toronto", "APCO25"), ("Metrolinx", "APCO25"), ("Toronto", "DMR"), ("CityDMR", "DMR"), ("BillyBishop", "DMR")] + [(f"DMR {k}", "DMR") for k in sorted(ua)]:   # unnamed talkgroups still stream
+    for lst, proto in [("Toronto", "APCO25"), ("Metrolinx", "APCO25"), ("CityWorks", "APCO25"), ("Toronto", "DMR"), ("CityDMR", "DMR"), ("BillyBishop", "DMR"), ("FleetConnect", "DMR")] + [(f"DMR {k}", "DMR") for k in sorted(ua)]:   # unnamed talkgroups still stream
         x.append(f'  <alias color="-8355712" group="Other" list={qa(lst)} name="Other talkgroup ({proto})">\n'
                  f'    <id xsi:type="talkgroupRange" protocol="{proto}" min="1" max="65535"/>\n    <id xsi:type="broadcastChannel" channel={qa(STREAM_NAME)}/>\n  </alias>\n')
     x.append(stream_xml())
@@ -428,7 +441,7 @@ def build(extra_cc=None, enable=None, prio=None, nxdn_ok=None):
     if extra: x.append(p25_channel("Found by sweep", False, extra))
     en_t = (enable or {}).get("dmrt")
     for name, cc, fr in DMR_TRUNKED:
-        lst = "CityDMR" if cc > 900 else "BillyBishop"
+        lst = "CityDMR" if cc > 900 else "FleetConnect" if abs(cc - 451.5125) < 0.0001 else "BillyBishop"
         on = enable is not None and en_t is not None and (abs(en_t - cc) < 0.0001 or any(abs(c - cc) < 0.0001 for c in dmr_linked(en_t)))
         x.append(dmr_trunked_channel(name, cc, fr, on, lst))
     en_n = (enable or {}).get("nxdn") or set()
