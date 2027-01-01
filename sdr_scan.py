@@ -89,16 +89,20 @@ CATEGORY_BANDS = {
     "Railway":      ["rail"],
     "Business":     ["bizv", "bizu"],
     "Retail":       ["retv", "retu", "gmrs"],
+    "CB":           ["cb"],
+    "UV-32 only":   ["uhf", "vhf", "air"],
     "Digital":      ["ps700", "uhf"],
     "City services": ["vhf", "uhf"],
     "Other":        ["vhf", "uhf"],
     "All":          ["uhf", "vhf", "air", "ps700"],
 }
+BAND_SETS["ham"] = list(CATEGORY_BANDS["Ham"])              # (31 Dec 2026) an older set of the same name took FRS/GMRS along
 for _k, _v in CATEGORY_BANDS.items(): BAND_SETS.setdefault(_k.lower().replace("/", "").replace(" ", "_"), _v)
 
 # ---------------------------------------------------------------- known services (Ontario / North America)
 # (lo, hi, label, duplex, offset MHz, mode override)
 SERVICES = [
+    (26.960, 27.410, "CB",        "", 0, "AM"),
     (26.965, 27.405, "CB",        "", 0, "AM"),
     (28.000, 29.700, "10M HAM",   "", 0, None),
     (30.000, 50.000, "LOW BAND",  "", 0, None),
@@ -372,6 +376,8 @@ def near_hop_center(hz, step_hz, centers):
 
 def snap(mhz, raster_khz):
     """Airband: 25 kHz. VHF/UHF: prefer the 5 kHz grid, then 6.25 kHz, then 2.5 kHz."""
+    if 26.955 <= mhz <= 27.415:                            # (31 Dec 2026) CB: 26.965, 26.975 ... 27.405. The 5 kHz grid below put calls on 27.300, between two channels
+        return round((mhz - 0.005) / 0.010) * 0.010 + 0.005
     if raster_khz >= 100:   # FM broadcast: odd 100 kHz steps (88.1, 88.3 ...)
         return round((mhz - 0.1) / 0.2) * 0.2 + 0.1
     if raster_khz >= 25:
@@ -472,7 +478,7 @@ def find_hits(bins, mode, raster_khz, thresh_db, min_pct, centers=None):
                     wgt = 10 ** ((mx[k] - floor[k]) / 10)
                     wsum += wgt; fsum += wgt * freqs[k]
                 mhz = (fsum / wsum if wsum else freqs[best]) / 1e6
-                on_record = snap_known(mhz) if raster_khz < 25 else None       # (v240) the airband and broadcast grids are right as they are
+                on_record = snap_known(mhz) if raster_khz < 25 and mode != "AM" else None       # (v240) the airband and broadcast grids are right as they are
                 snapped = on_record if on_record is not None else snap(mhz, raster_khz)
                 hits.append({
                     "mhz": round(snapped, 4), "raw_mhz": round(mhz, 5),
@@ -717,7 +723,7 @@ def cmd_scan(a):
         for r in range(rounds):
             print(f"Round {r+1}/{rounds}")
             for k in keys:
-                remaining = min(slice_s, SLICE_MAX.get(k, slice_s)); attempts = 0
+                remaining = min(slice_s, SLICE_MAX.get(k, slice_s)) if len(keys) > 1 else slice_s; attempts = 0
                 while remaining >= 20 and attempts < 4:
                     waited = False
                     while os.path.exists(pause_flag):      # dashboard is using the dongle to play a channel

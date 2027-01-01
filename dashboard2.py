@@ -465,6 +465,7 @@ def bank_merge(live):
         droute = dmr_route(e["mhz"], e.get("name", ""), analog) if (400.0 <= e["mhz"] <= 520.0 or 935.0 <= e["mhz"] <= 941.0) else None
         # P25 channels stay listed, named, routed to SDRTrunk. (v208) So does a DMR channel the sweep has seen: "DATA" on a DMR frequency is that channel, heard.
         if e.get("ver") == "DATA" and not (764 <= e["mhz"] <= 776 or 851 <= e["mhz"] <= 870) and not (droute and (e.get("times") or 0) >= 1): continue
+        if v1.cb_gap(e["mhz"]): continue                                       # (31 Dec 2026) logged between two CB channels by the old grid
         if 88.0 <= e["mhz"] < 108.0: continue                                  # broadcast FM is not part of the scanner
         h = live_by.get(k)
         age = (now.timestamp() - e.get("last_heard", 0)) / 60 if e.get("last_heard") else None
@@ -539,6 +540,14 @@ def bank_merge(live):
                     "tone": e.get("tone", ""), "score": 0, "hours": {}, "last": "", "first": "", "recent": 0, "cont": False, "cat": walkie_cat(m), "ver": e.get("ver", "") if e.get("ver") != "DATA" else "",
                     "wide": False, "heard_ts": e.get("last_heard", 0), "voice_ts": e.get("voice_ts", 0), "age_min": None, "times": e.get("times", 0), "live": False, "banked": bool(e),
                     "vrank": 0, "heard_sort": (e.get("voice_ts") or e.get("last_heard") or 0) - 2e9, "walkie": True})
+    have = {f"{r['mhz']:.4f}" for r in out}                                   # (31 Dec 2026) all 40 CB channels, heard or not (the "All" list shows only the heard ones)
+    for m, mode, nm in v1.CB:
+        k = f"{m:.4f}"
+        if k in have: continue
+        e = data.get(k) or {}
+        out.append({"rank": 9600, "mhz": round(m, 4), "name": nm, "service": "CB", "mode": "AM", "snr": e.get("best_snr", 0), "busy": 0, "uv32": False, "tone": "", "score": 0, "hours": {}, "last": "", "first": "",
+                    "recent": 0, "cont": False, "cat": "CB", "ver": "KNOWN", "wide": False, "heard_ts": e.get("last_heard", 0), "voice_ts": e.get("voice_ts", 0), "age_min": None, "times": e.get("times", 0),
+                    "live": False, "banked": bool(e), "vrank": 1, "heard_sort": (e.get("voice_ts") or e.get("last_heard") or 0) - 2e9})
     # (19 Dec 2026) every channel in Matt's radio files (the UV-32 CHIRP files) is listed too, heard by the sweep or not
     have = [r["mhz"] for r in out]
     for m, (nm, mode) in radio_file_channels().items():
@@ -703,6 +712,7 @@ def retail_channel(m):
 
 def category(h):
     s = (h["service"] or "").upper(); m = h["mhz"]
+    if 26.955 <= m <= 27.415: return "CB"                                  # (31 Dec 2026)
     if s in ("PEARSON", "AIR", "AIR GUARD", "NAV", "MIL AIR") or 108 <= m < 137: return "Airport"
     if 420 <= m < 430: return "Business" if "BIZ" in s else "Other"         # (v237) 420-430 MHz is land mobile in Canada - the amateur band is 430-450; these were filed as Ham
     if s in ("REPEATER", "2M RPT", "70CM RPT"): return "Ham repeater"
@@ -1446,7 +1456,7 @@ DG_OPEN = {"/playmac": "tuning", "/stream": "tuning", "/api/sdrt/play": "startin
            "/api/sdrt/solo": "restarting SDRTrunk", "/api/sdrtrunk": "the hand-over to SDRTrunk"}
 def dg_what(u):
     if u.path in DG_OPEN: return DG_OPEN[u.path]
-    if u.path == "/api/overnight" and parse_qs(u.query).get("on", [""])[0] == "1": return "starting the overnight scan"
+    if u.path == "/api/overnight" and parse_qs(u.query).get("on", [""])[0] == "1": return "starting the scan"
     if u.path == "/api/sdrt/dmrscan":
         q = parse_qs(u.query)
         if q.get("on", [""])[0] == "1" or q.get("next", [""])[0] == "1": return "the digital scan"
@@ -1694,7 +1704,7 @@ def sweep_choice(cat=None):
 def sweep_only(folder):
     """'' for a full sweep; else the label of the band set this sweep folder was started for (its name ends in the label's tag)"""
     m = re.match(r"scan_\d{4}-\d\d-\d\d_\d{4}_(.+)$", folder or "")
-    if not m: return ""
+    if not m or m.group(1) in ("full", "overnight"): return ""
     return next((c for c in v1.sdr_scan.CATEGORY_BANDS if _sweep_tag(c) == m.group(1)), m.group(1))
 
 # ---------------------------------------------------------------- SDRTrunk call recordings -> the app's Recordings tab
@@ -1988,7 +1998,20 @@ def overnight_forget_unproven():
     for k in gone: data.pop(k, None)
     if gone: bank_save()
     v1.say(f"overnight scan: {len(gone)} unproven channels taken out of the bank"); return len(gone)
-def overnight_start(fresh=False):
+_SEEDS = {"CB": "CB", "FRS/GMRS": "FRS GMRS", "Airport": "All airline", "Ham": "Ham simplex"}
+def section_channels(cat, chans):
+    """(31 Dec 2026) a scan of one section listens to that section only: its channels from the list, plus the ones it always has (40 CB, 22 FRS/GMRS, airband, simplex)."""
+    rows = {round(h["mhz"], 4): h for h in state_cached(60).get("hits", [])}
+    def has(m):
+        h = rows.get(round(m, 4)) or {}; c = h.get("cat") or category({"service": (v1.sdr_scan.service_for(m) or [""])[0], "mhz": m})
+        return v1.sdr_scan.uv32_can_hear(m) if cat == "UV-32 only" else c == cat
+    out = [c for c in chans if has(c[0])]
+    extra = v1.monitor_list(_SEEDS[cat]) if cat in _SEEDS else [c for c in v1.WALKIES if "MURS" in c[2]] if cat == "MURS" else []
+    return out + [c for c in extra if not any(abs(c[0] - x[0]) < 0.002 for x in out)]
+v1.SECTION["fn"] = section_channels
+def scan_key(cat): return ("overnight", "Full") if cat in ("", "All") else (_sweep_key(cat), cat)
+def overnight_start(fresh=False, cat="All"):
+    if cat != "All" and cat not in v1.sdr_scan.CATEGORY_BANDS: raise ValueError(f"no section called {cat}")
     if fresh:
         overnight_stop("starting afresh"); time.sleep(1.5); overnight_forget_unproven()
         _LAST = v1._LAST_SCAN_START; _LAST.update(key=None, t=0.0); _STC.update(val=None, t=0.0)
@@ -1997,29 +2020,31 @@ def overnight_start(fresh=False):
     if SDRT["target"] or sdrt_running(): sdrt_stop()
     with v1._lock: playing = v1._player.get("session") is not None
     if playing: v1._LISTEN[0] += 1; v1.stop_player(); v1.LAST_PLAY.clear()
-    v1.overnight_set(on=True, started=time.time(), stopped=0); v1.give_dongle_back(0)
-    v1.start_scan("overnight", "Overnight", "Start pressed on the page: every analog band, until Stop", hours=5); _OVN["t"] = 0
+    v1.overnight_set(on=True, started=time.time(), stopped=0, cat=cat); v1.give_dongle_back(0)
+    v1.start_scan(*scan_key(cat), "Start pressed on the page, runs until Stop", hours=5); _OVN["t"] = 0
     return overnight_state()
 def overnight_stop(why="Stop pressed on the page"):
     was = v1.overnight()
     if was.get("on"): v1.overnight_set(on=False, stopped=time.time())
     for pat in ("sdr_scan.py scan", "fastscan.py"): subprocess.call(["pkill", "-f", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.call(["pkill", "-x", "rtl_power"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    v1.say(f"overnight scan: stopped ({why})"); _OVN["t"] = 0
+    v1.say(f"scan: stopped ({why})"); _OVN["t"] = 0
     return overnight_state()
 def overnight_state():
     """on / since, and what it has heard so far: analog channels with a signal, those where speech was confirmed, and the ones never heard before."""
     o = v1.overnight(); t0 = float(o.get("started") or 0); t1 = float(o.get("stopped") or 0) or time.time()
     if not t0: return {"on": False, "started": 0}
     if time.time() - _OVN["t"] > 20 or _OVN["sum"] is None:
-        rows = [h for h in state_cached(20).get("hits", []) if h.get("cat") != "Digital" and h.get("ver") not in ("DIGITAL", "DATA") and not h.get("target")]
+        cat = o.get("cat") or "All"; rows = state_cached(20).get("hits", [])
+        if cat == "Digital": rows = [h for h in rows if h.get("cat") == "Digital"]
+        else: rows = [h for h in rows if h.get("cat") != "Digital" and h.get("ver") not in ("DIGITAL", "DATA") and not h.get("target") and (cat == "All" or (h.get("uv32") if cat == "UV-32 only" else h.get("cat") == cat))]
         act = [h for h in rows if t0 <= (h.get("heard_ts") or 0) <= t1 + 60 or t0 <= (h.get("voice_ts") or 0) <= t1 + 60]
         voice = sorted([h for h in act if (h.get("voice_ts") or 0) >= t0], key=lambda h: -(h.get("voice_ts") or 0))
         bank = bank_load(); new = [h for h in act if (bank.get(f"{h['mhz']:.4f}") or {}).get("first_heard", 0) >= t0]
         row = lambda h: {"mhz": h["mhz"], "name": h["name"], "mode": h["mode"], "t": h.get("voice_ts") or h.get("heard_ts")}
         _OVN.update(t=time.time(), sum={"active": len(act), "voice": len(voice), "new": len(new), "voice_list": [row(h) for h in voice[:60]], "new_list": [row(h) for h in new[:60]]})
     with v1._lock: listening = v1._player.get("session") is not None
-    return dict(_OVN["sum"], on=bool(o.get("on")), started=t0, stopped=float(o.get("stopped") or 0), secs=int(t1 - t0), running=v1.scan_running(),
+    return dict(_OVN["sum"], on=bool(o.get("on")), cat=o.get("cat") or "All", started=t0, stopped=float(o.get("stopped") or 0), secs=int(t1 - t0), running=v1.scan_running(),
                 paused=bool(o.get("on")) and (listening or bool(SDRT["target"])), dongle_lost=v1.DONGLE["lost"] or not v1.dongle_bus().get("present", True), gain=band_gain())
 def band_gain():
     try: import channelizer as CH; return CH.BandGain().g
@@ -2029,7 +2054,7 @@ def overnight_tick(busy):
     if not v1.overnight().get("on"): return False
     if time.time() - _OVN["bank"] > 300: _OVN["bank"] = time.time(); state_cached(60)
     if busy or v1.scan_running(): return True
-    v1.start_scan("overnight", "Overnight", "overnight scan carries on", hours=5); return True
+    v1.start_scan(*scan_key(v1.overnight().get("cat") or "All"), "the scan carries on", hours=5); return True
 def sweep_when_idle():
     """A chip pressed while listening queues the sweep; it starts once nobody has listened for 20 s.
     Self-healing: a stale SDRTrunk hand-off flag (SDRTrunk not running) is cleared, and if no sweep is running while
@@ -3383,7 +3408,7 @@ class H2(v1.H):
                 import chirp_export as CX
                 from build_hub import entries as hub_entries
                 tables = {"sites": v1.WALKIES, "rail": v1.UNION_STATION + v1.CP_ETOBICOKE, "transit": v1.TTC_ETOB, "city": v1.SOLID_WASTE + v1.GFL_ENV}
-                everything, car, plan = CX.export(HERE, hub_entries(), v1.sdr_scan.REFERENCE, tables, bank_load(), v1.digital_freq)
+                everything, car, plan = CX.export(HERE, hub_entries(), {f: v for f, v in v1.sdr_scan.REFERENCE.items() if f > 30}, tables, bank_load(), v1.digital_freq)
             except Exception as e:
                 return self.send(json.dumps({"error": "the CHIRP files could not be built: " + repr(e)}), "application/json")
             if "plan" in q: return self.send(json.dumps(plan), "application/json")
@@ -3411,11 +3436,11 @@ class H2(v1.H):
             bank_load().pop(k, None); bank_save(); return self.send(json.dumps({"ok": True}), "application/json")
         if u.path == "/api/overnight":                                       # (31 Dec 2026) ?on=1 start, ?on=0 stop, nothing = how it is going
             on = parse_qs(u.query).get("on", [""])[0]
-            try: return self.send(json.dumps(overnight_start(parse_qs(u.query).get("fresh", ["0"])[0] == "1") if on == "1" else overnight_stop() if on == "0" else overnight_state()), "application/json")
+            try: return self.send(json.dumps(overnight_start(parse_qs(u.query).get("fresh", ["0"])[0] == "1", parse_qs(u.query).get("cat", ["All"])[0]) if on == "1" else overnight_stop() if on == "0" else overnight_state()), "application/json")
             except Exception as e: return self.send(json.dumps({"error": f"{type(e).__name__}: {e}"}), "application/json")
         if u.path == "/api/scan":
             q = parse_qs(u.query)
-            if v1.overnight().get("on"): v1.overnight_set(on=False, stopped=time.time()); v1.say("overnight scan: ended by another sweep choice")
+            if v1.overnight().get("on"): v1.overnight_set(on=False, stopped=time.time()); v1.say("scan: ended by another sweep choice")
             if q.get("stop", ["0"])[0] == "1":                                   # (24 Dec 2026) a sweep can be stopped from the page
                 PENDING_SCAN.update(cat=None, key=None)
                 for pat in ("sdr_scan.py scan", "fastscan.py"): subprocess.call(["pkill", "-f", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -3776,8 +3801,8 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
   <label class="sub" style="display:flex;align-items:center;gap:6px;margin-left:4px" title="scan by itself whenever nobody is using the dongle; yields to the discovery sweep 2 min in every 10">auto <select id="hu-auto" style="font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:4px 6px"><option value="">off</option><option value="Top">Top 20 today</option><option value="All">all heard</option><option value="Walkies">Walkies</option><option value="Ham simplex">Ham simplex (2 m, 70 cm)</option><option value="CB">CB (all 40)</option><option value="Airport">Airport</option><option value="YYZ Arrivals">Pearson arrivals</option><option value="YYZ Departures">Pearson departures</option><option value="Toronto Centre">Toronto Centre (enroute)</option><option value="All airline">All airline (118-137)</option><option value="FRS GMRS">FRS / GMRS (all 22)</option><option value="TTC Etobicoke">TTC Etobicoke (analog)</option><option value="Trains near me">Trains near me (Mimico · Willowbrook · Oakville Sub)</option><option value="Union Station">Union Station (platform ops)</option><option value="CP Etobicoke Yard">CP Rail Etobicoke Yard (freight)</option><option value="GFL Environmental">GFL Environmental (Oakville)</option><option value="Solid Waste Mgmt">Solid Waste Mgmt (Etobicoke)</option><option value="Follow traffic">Follow traffic</option></select></label></div></div>
   <div class="sub" id="hu-lockouts"></div></div>
  <!-- (31 Dec 2026) the long analog scan: one button, and how it is going -->
- <div class="card" id="ovn" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px 16px;margin-bottom:12px"><button id="ovnbtn" class="ghost" style="font-weight:700;min-height:44px;padding:8px 18px">Start overnight scan</button>
-  <div style="flex:1 1 260px;min-width:0"><div id="ovnline" style="font-weight:600">Overnight scan</div><div id="ovnsub" class="sub">Every analog channel - CB, airband, VHF and UHF. No digital. Runs until you stop it.</div></div>
+ <div class="card" id="ovn" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px 16px;margin-bottom:12px"><button id="ovnbtn" class="ghost" style="font-weight:700;min-height:44px;padding:8px 18px">Start scan</button>
+  <div style="flex:1 1 260px;min-width:0"><div id="ovnline" style="font-weight:600">Scan</div><div id="ovnsub" class="sub">Every analog channel - CB, airband, VHF and UHF. No digital. Runs until you stop it.</div></div>
   <button id="ovnmore" class="ghost" style="display:none;min-height:44px">What it heard</button><div id="ovnlist" style="display:none;flex:1 1 100%;max-height:320px;overflow:auto"></div></div>
  <div class="tiles" id="tiles"></div>
  <div class="bands" id="bands"></div>
@@ -3793,11 +3818,14 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
   <div id="speclegend" class="speclegend"></div>
   <div class="sub" id="spectitle" style="margin-top:4px"></div>
  </div>
- <div class="tabs"><button class="on" data-t="freq">Frequencies</button><button data-t="dir">Directory</button><button data-t="nets">Nets</button><button data-t="qso">QSO log</button><button data-t="radio">FM Radio</button><button data-t="recs">Recordings <span id="reccount" class="tag"></span></button><button data-t="digital">Digital</button><button data-t="map">Map</button><button data-t="air">Aircraft</button><button data-t="debug">Debug</button></div>
+ <div class="tabs"><button class="on" data-t="freq">Frequencies</button><button data-t="cb">CB Radio</button><button data-t="dir">Directory</button><button data-t="nets">Nets</button><button data-t="qso">QSO log</button><button data-t="radio">FM Radio</button><button data-t="recs">Recordings <span id="reccount" class="tag"></span></button><button data-t="digital">Digital</button><button data-t="map">Map</button><button data-t="air">Aircraft</button><button data-t="debug">Debug</button></div>
  <section id="tab-freq">
   <div class="toolbar"><input id="q" type="search" placeholder="Search frequency, callsign, service…"><div id="chips"></div><button id="digtog" class="ghost" style="margin-left:auto;padding:4px 10px;font-size:.82rem;display:none" title="P25 and DMR channels are decoded by SDRTrunk - they play from the Digital tab. Tap to show or hide them in this list (a search always finds them)."></button><input id="hidecont" type="checkbox" checked hidden></div>
+  <div id="secrow" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 12px"><button id="secbtn" class="ghost" style="min-height:42px;font-weight:700">Scan</button><span class="sub" id="secnote" style="flex:1 1 220px"></span></div>
   <div class="tablewrap"><table><thead><tr><th style="cursor:default"></th><th data-k="rank" data-t="n">#</th><th data-k="mhz" data-t="n">MHz</th><th data-k="name" data-t="s">Name</th><th data-k="vrank" data-t="n">Voice</th><th data-k="cat" data-t="s">Category</th><th data-k="service" data-t="s">Service</th><th data-k="mode" data-t="s">Mode</th><th data-k="snr" data-t="n">Signal</th><th data-k="busy" data-t="n">Busy</th><th data-k="recent" data-t="n">Activity</th><th data-k="heard_sort" data-t="n" class="desc" title="voice actually heard comes first (Monitor, the voice check, a listen, a decoded call); below that, when the sweep last saw a signal">Last heard</th><th data-k="tone" data-t="s">Tone</th><th data-k="uv32" data-t="n">Radio</th></tr></thead><tbody id="rows"></tbody></table><div class="empty" id="empty" style="display:none">Nothing above the noise floor yet - the first band takes a few minutes.</div><div id="morerow" style="display:none;text-align:center;padding:10px"><button class="ghost" id="morebtn">Show 20 more</button> <button class="ghost" id="allbtn">Show all</button> <span class="sv" id="morenote"></span></div></div>
  </section>
+ <section id="tab-cb" style="display:none"><div class="card" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px"><button id="cball" class="ghost" style="min-height:44px;font-weight:700">▶ Listen to all 40</button><button id="cbscan" class="ghost" style="min-height:44px;font-weight:700">Scan CB only</button><span class="sub" id="cbnote" style="flex:1 1 200px"></span></div>
+  <div id="cbgrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:12px"></div></section>
  <section id="tab-dir" style="display:none"><div class="toolbar"><input id="dq" type="search" placeholder="Search the directory: tower, VE3, GMRS, marine…"><span class="sub" style="color:var(--mute)">Every known channel - press ▶ to tune it whether or not the scan has heard it yet.</span></div>
   <div class="tablewrap"><table><thead><tr><th style="cursor:default"></th><th data-dk="mhz" data-dt="n">MHz</th><th data-dk="name" data-dt="s">Name</th><th data-dk="cat" data-dt="s">Category</th><th data-dk="mode" data-dt="s">Mode</th><th style="cursor:default">Program</th><th data-dk="snr" data-dt="n" class="desc">Heard in this scan</th><th style="cursor:default">Notes</th><th data-dk="uv32" data-dt="n">Radio</th></tr></thead><tbody id="dirrows"></tbody></table></div></section>
  <section id="tab-nets" style="display:none">
@@ -3890,7 +3918,7 @@ table:has(#airrows) :is(th,td):nth-child(2),table:has(#airrows) :is(th,td):nth-c
 const $=s=>document.querySelector(s);const $$=s=>[...document.querySelectorAll(s)];
 let S={hits:[]},rowsByMhz=new Map(),sortK='heard_sort',sortDir=-1,sortT='n',filter='All',query='',mode='scan',tab='freq';
 try{const sv=JSON.parse(localStorage.getItem('sort3')||'null');if(sv){sortK=sv.k;sortDir=sv.d;sortT=sv.t;}filter=localStorage.getItem('filter2')||'All';}catch(e){}
-const CATS=['All','Ham repeater','Ham','Airport','FRS/GMRS','Retail','City services','Marine','MURS','Railway','Business','Digital','Other','UV-32 only'];let hideCont=true;try{hideCont=localStorage.getItem('hidecont')!=='0';}catch(e){}
+const CATS=['All','Ham repeater','Ham','Airport','FRS/GMRS','CB','Retail','City services','Marine','MURS','Railway','Business','Digital','Other','UV-32 only'];let hideCont=true;try{hideCont=localStorage.getItem('hidecont')!=='0';}catch(e){}
 // (v184) P25 / DMR channels are decoded by SDRTrunk from the Digital tab; in this list they were 277 of 300 rows and always on top
 let hideDig=true;try{hideDig=localStorage.getItem('hidedig')!=='0';}catch(e){}
 async function appRestart(f){if(f&&!confirm('Restart the dashboard right now? Anything playing stops.'))return;const r=await (await fetch('/api/restart?force='+f)).json();toast('restart '+r.when+' - the page reconnects by itself');}
@@ -4035,7 +4063,7 @@ const CAP={n:{},step:20};function capList(el,sel,key){const id=key||el.id||'x';c
 async function poll(){try{const r=await fetch('/api/state',{cache:'no-store'});S=await r.json();render();}catch(e){$('#hdrsub').textContent='dashboard unreachable - is Dashboard.command running?';}}
 const LIVE=location.pathname==='/live';if(LIVE){document.body.classList.add('live');document.title='SDR Live';}
 function render(){
- $('#hdrsub').textContent=(S.sweep_only?'sweeping only '+S.sweep_only+' (All = everything) · ':'')+S.folder+' · updated '+S.now+(S.ms>400?' · server '+S.ms+' ms':'');$('#phone').textContent='phone: http://'+S.ip+':'+S.port;
+ $('#hdrsub').textContent=(S.sweep_only?'scanning only '+S.sweep_only+' · ':'')+S.folder+' · updated '+S.now+(S.ms>400?' · server '+S.ms+' ms':'');$('#phone').textContent='phone: http://'+S.ip+':'+S.port;
  const st=$('#status');st.className='pill '+(S.running?(S.paused?'pause':'run'):(S.paused?'pause':'dead'));st.lastElementChild.textContent=S.running?(S.paused?'PAUSED FOR LISTENING':'SCANNING'):(S.paused?'SCAN PAUSED - LISTENING':'SCAN STOPPED');
  const en=$('#engine');const act=S.bands.find(b=>b.active);{const db=$('#dbanner');if(S.dongle_flat){db.style.display='';db.innerHTML='&#9888; DONGLE NOT RECEIVING - '+esc(S.dongle_flat)+'.<br>Unplug it, wait 10 seconds, plug it into a USB port directly on the Mac mini (not the dock). The sweep resumes by itself.';}else db.style.display='none';}const usb=S.usb_errors||0;en.className='pill '+((usb||S.dongle_lost)?'pause':'run');en.title=S.background_last||'';en.lastElementChild.textContent=S.dongle_lost?'dongle: NOT RESPONDING - reconnect it (auto-resume)':'dongle: '+(S.player&&S.player.mhz?(S.player.mhz===1?'monitor (channelizer)':'listening '+fmt(S.player.mhz)):(S.background?S.background:(act?'sweeping '+act.band:'idle')))+(usb?' · '+usb+' USB errors':'');
  st.lastElementChild.textContent=S.running?(S.paused?(S.background?'PAUSED - '+S.background.split(':')[0].toUpperCase():(S.player&&S.player.mhz?'PAUSED FOR LISTENING':'PAUSED')):'SCANNING'):(S.paused?'SCAN PAUSED - LISTENING':'SCAN STOPPED');
@@ -4056,7 +4084,7 @@ let lastTiles=[];function setTiles(v){lastTiles=v;const el=$('#tiles');if(!el.ch
   const sp=c.querySelector('span');if(sp.textContent!==t[1]){sp.textContent=t[1];sp.title=t[1];}
   const h=t[2],pb=c.querySelector('.tplay');if(h){pb.style.display='';pb.dataset.mhz=h.mhz;pb.dataset.mode=h.mode==='AM'?'am':'fm';pb.dataset.name=h.name;}else{pb.style.display='none';delete pb.dataset.mhz;}});P.paint();}
 /* ---------- rows: patch in place ---------- */
-function visible(h){if(hideCont&&h.cont)return false;if(hideDig&&filter==='All'&&!query&&h.cat==='Digital')return false;if(filter==='UV-32 only'&&!h.uv32)return false;if(filter!=='All'&&filter!=='UV-32 only'&&h.cat!==filter)return false;
+function visible(h){if(hideCont&&h.cont)return false;if(hideDig&&filter==='All'&&!query&&h.cat==='Digital')return false;if(filter==='All'&&!query&&h.cat==='CB'&&!h.heard_ts&&!h.voice_ts)return false;if(filter==='UV-32 only'&&!h.uv32)return false;if(filter!=='All'&&filter!=='UV-32 only'&&h.cat!==filter)return false;
  if(!query)return true;const hay=(fmt(h.mhz)+' '+h.name+' '+h.service+' '+h.cat+' '+h.tone).toLowerCase();return query.split(/\s+/).every(w=>hay.includes(w));}
 function spark(hours,h){const pct=Math.max(0,Math.min(100,Math.round((h&&h.recent)||0)));const lit=Math.round(pct/10);
  const segs=Array.from({length:10},(_,i)=>`<i class="${i<lit?'on':''}"></i>`).join('');
@@ -4096,14 +4124,14 @@ $$('th[data-k]').forEach(th=>th.onclick=()=>{if(sortK===th.dataset.k)sortDir=-so
 $('#chips').innerHTML=CATS.map(c=>`<span class="chip ${c===filter?'on':''}" data-c="${c}">${c}</span>`).join('');
 function paintDig(){const n=(S.hits||[]).filter(h=>h.cat==='Digital').length,b=$('#digtog');if(!b)return;b.style.display=n?'':'none';b.textContent=hideDig?n+' digital hidden · show':'hide '+n+' digital';}
 $('#digtog').onclick=()=>{hideDig=!hideDig;try{localStorage.setItem('hidedig',hideDig?'1':'0');}catch(e){}renderRows();};
-$$('.chip').forEach(c=>c.onclick=()=>{filter=c.dataset.c;$$('.chip').forEach(x=>x.classList.toggle('on',x.dataset.c===filter));try{localStorage.setItem('filter2',filter);}catch(e){}renderRows();});
+$$('.chip').forEach(c=>c.onclick=()=>{filter=c.dataset.c;$$('.chip').forEach(x=>x.classList.toggle('on',x.dataset.c===filter));try{localStorage.setItem('filter2',filter);}catch(e){}renderRows();ovnPaint();});
 // (19 Dec 2026) a chip only filters the list. It used to start a sweep of that category too, which grabbed the dongle just as you went to press play
 // ("One command at a time: the dongle is still busy with starting a sweep"). Sweeps start from the Scan button / Quick scan.
 $('#q').oninput=e=>{query=e.target.value.trim().toLowerCase();renderRows();};
 $('#morebtn').onclick=()=>{ROWCAP+=20;renderRows();};$('#allbtn').onclick=()=>{ROWCAP=100000;renderRows();};
 $('#hidecont').checked=hideCont;$('#hidecont').onchange=e=>{hideCont=e.target.checked;try{localStorage.setItem('hidecont',hideCont?'1':'0');}catch(x){}renderRows();};
 /* ---------- tabs ---------- */
-$$('.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;$$('.tabs button').forEach(x=>x.classList.toggle('on',x===b));['freq','dir','nets','qso','radio','recs','digital','map','air','debug'].forEach(t=>$('#tab-'+t).style.display=t===tab?'':'none');if(tab==='qso')loadQso();if(tab==='nets'){renderNets();loadNets();}if(tab==='air'){loadAir();loadAirToday();}if(tab==='digital'){loadDigital();loadRotation();}if(tab==='map')loadMap();if(tab==='dir')loadDir();if(tab==='recs')loadRecs();if(tab==='debug')loadDebug();if(tab==='radio')loadRadio();});
+$$('.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;$$('.tabs button').forEach(x=>x.classList.toggle('on',x===b));['freq','cb','dir','nets','qso','radio','recs','digital','map','air','debug'].forEach(t=>$('#tab-'+t).style.display=t===tab?'':'none');if(tab==='cb')cbPaint();if(tab==='qso')loadQso();if(tab==='nets'){renderNets();loadNets();}if(tab==='air'){loadAir();loadAirToday();}if(tab==='digital'){loadDigital();loadRotation();}if(tab==='map')loadMap();if(tab==='dir')loadDir();if(tab==='recs')loadRecs();if(tab==='debug')loadDebug();if(tab==='radio')loadRadio();});
 let dSortK='snr',dSortDir=-1,dSortT='n';
 $$('th[data-dk]').forEach(th=>th.onclick=()=>{if(dSortK===th.dataset.dk)dSortDir=-dSortDir;else{dSortK=th.dataset.dk;dSortT=th.dataset.dt;dSortDir=dSortT==='n'?-1:1;}$$('th[data-dk]').forEach(x=>{x.classList.remove('asc','desc');if(x.dataset.dk===dSortK)x.classList.add(dSortDir>0?'asc':'desc');});if(DIR)renderDir();});
 let DIR=null;async function loadDir(){if(!DIR)DIR=await (await fetch('/api/directory')).json();renderDir();}
@@ -4363,20 +4391,35 @@ async function digitalListen(name,mhz,tgt){let target=tgt||'p25:West Simulcast';
  if(!hit){if(m>=400&&m<=520)target='dmr:'+m.toFixed(4);else if((m>=764&&m<=776)||(m>=851&&m<=870))target='probe:'+m.toFixed(4);}
  P.sdrt(target,name);}
 function play(mhz,md,name){P.play(mhz,md,name);}function stopAll(){P.stop();}
-/* (31 Dec 2026) overnight scan */
+/* (31 Dec 2026) the scan: one for every analog channel (top of the page), one for the section picked in the list, one on the CB Radio tab. Only one runs at a time. */
 let OVN=null,OVNB=false;
 function ovnDur(s){const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+' h '+m+' min':m+' min';}
 function ovnClock(t){return new Date(t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}
-function ovnPaint(){const o=OVN;if(!o)return;const b=$('#ovnbtn'),on=!!o.on;if(!OVNB){b.disabled=false;b.textContent=on?'\u25a0 Stop overnight scan':'\u25b6 Start overnight scan';}b.style.background=on?'#e5484d':'var(--acc)';b.style.color=on?'#fff':'#04130a';b.style.borderColor='transparent';
- if(o.started){$('#ovnline').textContent=on?(o.dongle_lost?'Waiting for the dongle':o.paused?'Paused while you listen':o.running?'Scanning since '+ovnClock(o.started)+' \u00b7 '+ovnDur(o.secs):'Starting\u2026'):'Last overnight scan \u00b7 '+ovnClock(o.started)+' to '+ovnClock(o.stopped)+' \u00b7 '+ovnDur(o.secs);
-  $('#ovnsub').textContent=o.active+' analog channels active \u00b7 '+o.voice+' with voice \u00b7 '+o.new+' new';}
+function ovnWhat(c){return !c||c==='All'?'all analog channels':c==='UV-32 only'?'the UV-32 range':c;}
+function ovnBtn(b,on,txt){b.disabled=OVNB;b.textContent=txt;b.style.background=on?'#e5484d':'var(--acc)';b.style.color=on?'#fff':'#04130a';b.style.borderColor='transparent';}
+function ovnPaint(){const o=OVN;if(!o)return;const on=!!o.on,sc=filter||'All';if(!OVNB)ovnBtn($('#ovnbtn'),on,on?'\u25a0 Stop scan':'\u25b6 Start scan');
+ if(o.started){$('#ovnline').textContent=on?(o.dongle_lost?'Waiting for the dongle':o.paused?'Paused while you listen':o.running?'Scanning '+ovnWhat(o.cat)+' since '+ovnClock(o.started)+' \u00b7 '+ovnDur(o.secs):'Starting\u2026'):'Last scan \u00b7 '+ovnWhat(o.cat)+' \u00b7 '+ovnClock(o.started)+' to '+ovnClock(o.stopped)+' \u00b7 '+ovnDur(o.secs);
+  $('#ovnsub').textContent=o.active+(o.cat==='Digital'?' digital':' analog')+' channels active \u00b7 '+o.voice+' with voice \u00b7 '+o.new+' new';}
+ const mine=on&&(o.cat||'All')===sc;if(!OVNB)ovnBtn($('#secbtn'),mine,mine?'\u25a0 Stop scan':'\u25b6 Scan '+(sc==='All'?'all':(sc==='UV-32 only'?'UV-32 range':sc+' only')));
+ $('#secnote').textContent=mine?'Scanning '+ovnWhat(sc)+' \u00b7 '+ovnDur(o.secs)+' \u00b7 '+o.active+' active, '+o.voice+' with voice':on?'Now scanning '+ovnWhat(o.cat)+'. This switches it to '+ovnWhat(sc)+'.':sc==='All'?'Every analog channel, no digital. Runs until you stop it.':sc==='Digital'?'Finds which digital channels are on the air. To hear them, use the Digital tab.':'Scans and listens for voices on '+ovnWhat(sc)+' only. Runs until you stop it.';
+ const cb=on&&o.cat==='CB';if(!OVNB)ovnBtn($('#cbscan'),cb,cb?'\u25a0 Stop scan':'\u25b6 Scan CB only');$('#cbnote').textContent=cb?'Scanning CB \u00b7 '+ovnDur(o.secs)+' \u00b7 '+o.active+' active, '+o.voice+' with voice':'';
  const m=$('#ovnmore');m.style.display=o.started&&(o.voice||o.new)?'':'none';if($('#ovnlist').style.display!=='none')ovnList();}
 function ovnList(){const o=OVN,sec=(t,l)=>l.length?'<div class="sub" style="margin:8px 0 4px">'+t+'</div>'+l.map(x=>'<div style="display:flex;align-items:center;gap:10px;padding:4px 0"><button class="play" data-mhz="'+x.mhz+'" data-mode="'+(x.mode==='AM'?'am':'fm')+'" data-name="'+esc(x.name)+'" title="listen">\u25b6</button><span class="f">'+fmt(x.mhz)+'</span><span style="flex:1;min-width:0">'+esc(x.name)+'</span><span class="sub">'+ovnClock(x.t)+'</span></div>').join(''):'';
  $('#ovnlist').innerHTML=sec('Voice heard, newest first',o.voice_list||[])+sec('New: never heard before',o.new_list||[]);}
 async function ovnLoad(){try{const o=await (await fetch('/api/overnight',{cache:'no-store'})).json();if(!o.error&&!OVNB){OVN=o;ovnPaint();}}catch(e){}}
-$('#ovnbtn').onclick=async()=>{if(OVNB||!OVN)return;OVNB=true;const on=!OVN.on,b=$('#ovnbtn');b.disabled=true;b.textContent=on?'Starting\u2026':'Stopping\u2026';if(on&&P.cur){P.seq++;P.cur=null;P.sdrtOn=false;if(P.abort){P.abort.abort();P.abort=null;}P.paint();}
- try{const o=await (await fetch('/api/overnight?on='+(on?1:0))).json();if(o.error)toast(o.error);else{OVN=o;toast(on?'Overnight scan started':'Overnight scan stopped');}}catch(e){toast('no answer from the scanner');}OVNB=false;ovnPaint();};
+async function scanGo(on,cat,btn){if(OVNB||!OVN)return;OVNB=true;['#ovnbtn','#secbtn','#cbscan'].forEach(x=>$(x).disabled=true);btn.textContent=on?'Starting\u2026':'Stopping\u2026';if(on&&P.cur){P.seq++;P.cur=null;P.sdrtOn=false;if(P.abort){P.abort.abort();P.abort=null;}PCMOUT.reset();P.paint();}
+ try{const o=await (await fetch('/api/overnight?on='+(on?1:0)+'&cat='+encodeURIComponent(cat))).json();if(o.error)toast(o.error);else{OVN=o;toast(on?'Scanning '+ovnWhat(cat):'Scan stopped');}}catch(e){toast('no answer from the scanner');}OVNB=false;ovnPaint();}
+$('#ovnbtn').onclick=e=>scanGo(!(OVN&&OVN.on),'All',e.target);
+$('#secbtn').onclick=e=>scanGo(!(OVN&&OVN.on&&(OVN.cat||'All')===filter),filter,e.target);
+$('#cbscan').onclick=e=>scanGo(!(OVN&&OVN.on&&OVN.cat==='CB'),'CB',e.target);
 $('#ovnmore').onclick=()=>{const l=$('#ovnlist'),sh=l.style.display==='none';l.style.display=sh?'':'none';$('#ovnmore').textContent=sh?'Hide':'What it heard';if(sh)ovnList();};
+/* CB Radio tab: the 40 channels as a dial */
+function cbPaint(){const g=$('#cbgrid');if(!g||tab!=='cb')return;const now=S.t||Date.now()/1000,rows=(S.hits||[]).filter(h=>h.cat==='CB'&&/^CB \d+/.test(h.name)).map(h=>({h,n:+h.name.match(/^CB (\d+)/)[1],note:h.name.replace(/^CB \d+ ?/,'')})).sort((a,b)=>a.n-b.n);
+ const html=rows.map(({h,n,note})=>{const v=h.voice_ts||0,t=Math.max(v,h.heard_ts||0),hot=v&&now-v<3600;const ago=t?(now-t<60?'just now':now-t<3600?Math.round((now-t)/60)+' min ago':now-t<86400?Math.round((now-t)/3600)+' h ago':Math.round((now-t)/86400)+' d ago'):'not heard yet';
+  return '<div class="card" style="margin:0;padding:10px 12px;display:flex;align-items:center;gap:10px;'+(hot?'outline:2px solid var(--acc)':'')+'"><button class="play" data-mhz="'+h.mhz+'" data-mode="am" data-name="'+esc(h.name)+'" title="listen">\u25b6</button><div style="flex:1;min-width:0"><div><b style="font-size:1.15rem">'+n+'</b> <span class="f" style="font-size:.85rem">'+h.mhz.toFixed(3)+'</span></div><div class="sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(note?esc(note)+' \u00b7 ':'')+(v?'voice ':t?'signal ':'')+ago+'</div></div></div>';}).join('');
+ if(g._h!==html){g._h=html;g.innerHTML=html||'<div class="sub">loading\u2026</div>';P.paint();}}
+$('#cball').onclick=()=>{if(P.cur&&P.cur.mode==='monitor'&&MONCAT==='CB'){P.stop();MONCAT='';return;}QUICK=false;MONCAT='CB';P.play(1,'monitor','Monitor: CB - all 40 channels at once (AM)');};
+setInterval(cbPaint,3000);
 ovnLoad();setInterval(ovnLoad,15000);
 [$('#auto'),$('#sq'),$('#voice')].forEach(el=>el.onchange=()=>{if(P.cur)P.play(P.cur.mhz,P.cur.mode,P.cur.name);});
 function doTune(){const v=parseFloat($('#tune').value);if(!v||v<24||v>1766){toast('enter a frequency in MHz, e.g. 118.7');return;}let md=$('#tunemode').value;if(v>=108&&v<137&&md==='fm'){md='am';$('#tunemode').value='am';}if(v>=88&&v<108&&md!=='wbfm'){md='wbfm';$('#tunemode').value='wbfm';}P.play(v,md,'manual tune');}

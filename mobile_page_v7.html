@@ -74,7 +74,7 @@ h2{grid-column:1;grid-row:5}#heard{grid-column:1;grid-row:6}#msg{grid-column:1;g
  <div class="vol">🔈<input type="range" id="vol" min="0" max="1" step="0.05" value="1">🔊</div>
 </div>
 
-<div id="ovn" style="margin:12px 0"><button id="ovnbtn" style="width:100%;min-height:48px;border:0;border-radius:12px;font:inherit;font-weight:700;background:#3ddc84;color:#04130a">Overnight scan</button><div class="sub" id="ovnsub" style="margin-top:6px;text-align:center">every analog channel, no digital</div></div>
+<div id="ovn" style="margin:12px 0"><div style="display:flex;gap:8px"><select id="ovnsec" aria-label="what to scan" style="flex:1 1 45%;min-width:0;min-height:48px;border:0;border-radius:12px;font:inherit;padding:0 12px;background:var(--card);color:var(--tx)"><option value="All">All channels</option><option value="Ham repeater">Ham repeater</option><option value="Ham">Ham</option><option value="Airport">Airport</option><option value="FRS/GMRS">FRS/GMRS</option><option value="CB">CB</option><option value="Retail">Retail</option><option value="City services">City services</option><option value="Marine">Marine</option><option value="MURS">MURS</option><option value="Railway">Railway</option><option value="Business">Business</option><option value="Digital">Digital</option><option value="Other">Other</option><option value="UV-32 only">UV-32 only</option></select><button id="ovnbtn" style="flex:1 1 55%;min-height:48px;border:0;border-radius:12px;font:inherit;font-weight:700;background:#3ddc84;color:#04130a">Start scan</button></div><div class="sub" id="ovnsub" style="margin-top:6px;text-align:center">every analog channel, no digital</div></div>
 
 <div class="nets" id="nets"></div>
 
@@ -161,13 +161,14 @@ setInterval(function(){if(!DIGA)return;var a=DIGA,stuck=a.paused||a.ended||!!a.e
  if(a.currentTime!==DIGN){DIGN=a.currentTime;DIGT=Date.now();}
  if(stuck&&Date.now()-DIGT>3000){DIGT=Date.now();try{a.src='/sdrt_audio?t='+Date.now();a.volume=+$('#vol').value;var p=a.play();if(p&&p.catch)p.catch(function(){});}catch(e){}}},4000);
 
-/* (31 Dec 2026) overnight scan: start / stop and how it is going */
+/* (31 Dec 2026) the scan: start / stop, all channels or one section, and how it is going */
 var OVN=null,OVNB=false;
 function ovnT(t){return new Date(t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}
-function ovnPaint(){var o=OVN,b=$('#ovnbtn');if(!o||OVNB)return;b.disabled=false;b.textContent=o.on?'\u25a0 Stop overnight scan':'\u25b6 Start overnight scan';b.style.background=o.on?'#e5484d':'#3ddc84';b.style.color=o.on?'#fff':'#04130a';
- if(o.started)$('#ovnsub').textContent=(o.on?(o.dongle_lost?'waiting for the dongle':o.paused?'paused while you listen':'scanning since '+ovnT(o.started)):'last: '+ovnT(o.started)+' to '+ovnT(o.stopped))+' \u00b7 '+o.active+' active, '+o.voice+' with voice, '+o.new+' new';}
-async function ovnLoad(){if(OVNB)return;var o=await j('/api/overnight');if(!o.error&&!OVNB){OVN=o;ovnPaint();}}
-$('#ovnbtn').onclick=async function(){if(OVNB||!OVN)return;OVNB=true;var on=!OVN.on;this.disabled=true;this.textContent=on?'Starting\u2026':'Stopping\u2026';if(on){stopAudio();cur=null;}var o=await j('/api/overnight?on='+(on?1:0));if(o.error)say(o.error);else OVN=o;OVNB=false;ovnPaint();};
+function ovnPaint(){var o=OVN,b=$('#ovnbtn'),s=$('#ovnsec');if(!o||OVNB)return;var stop=o.on&&(o.cat||'All')===s.value;b.disabled=false;b.textContent=stop?'\u25a0 Stop scan':o.on?'\u25b6 Switch scan':'\u25b6 Start scan';b.style.background=stop?'#e5484d':'#3ddc84';b.style.color=stop?'#fff':'#04130a';
+ if(o.started)$('#ovnsub').textContent=(o.on?(o.dongle_lost?'waiting for the dongle':o.paused?'paused while you listen':'scanning '+(o.cat==='All'?'all':o.cat)+' since '+ovnT(o.started)):'last: '+(o.cat==='All'?'all':o.cat)+', '+ovnT(o.started)+' to '+ovnT(o.stopped))+' \u00b7 '+o.active+' active, '+o.voice+' with voice, '+o.new+' new';}
+var OVN1=true;async function ovnLoad(){if(OVNB)return;var o=await j('/api/overnight');if(!o.error&&!OVNB){OVN=o;if(OVN1){OVN1=false;if(o.on)$('#ovnsec').value=o.cat||'All';}ovnPaint();}}
+$('#ovnsec').onchange=ovnPaint;
+$('#ovnbtn').onclick=async function(){if(OVNB||!OVN)return;OVNB=true;var c=$('#ovnsec').value,on=!(OVN.on&&(OVN.cat||'All')===c);this.disabled=true;this.textContent=on?'Starting\u2026':'Stopping\u2026';if(on){stopAudio();cur=null;}var o=await j('/api/overnight?on='+(on?1:0)+'&cat='+encodeURIComponent(c));if(o.error)say(o.error);else OVN=o;OVNB=false;ovnPaint();};
 setTimeout(ovnLoad,50);setInterval(ovnLoad,15000);
 
 /* ---------- actions ---------- */

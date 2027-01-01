@@ -69,6 +69,11 @@ def overnight():
     (Matt: "don't worry about a 90 minute cap"); a listen only pauses it. The other sweeps keep the 90-minute rule."""
     try: return json.load(open(OVERNIGHT))
     except Exception: return {"on": False, "started": 0, "stopped": 0}
+SECTION = {"fn": None}                                   # set by dashboard2: (section, channels) -> the channels of that section
+def scan_section():
+    """the section the running scan is limited to ("CB", "Marine" ...), '' = every analog channel or no scan"""
+    o = overnight(); c = o.get("cat") or ""
+    return c if o.get("on") and c != "All" else ""
 def overnight_set(**kw):
     d = overnight(); d.update(kw); os.makedirs(os.path.dirname(OVERNIGHT), exist_ok=True); tmp = OVERNIGHT + ".tmp"
     with open(tmp, "w") as f: json.dump(d, f)
@@ -95,7 +100,7 @@ def start_scan(bands_key, label, why="", hours=None):
     env = dict(os.environ); env["PATH"] = "/opt/homebrew/bin:" + env.get("PATH", "")
     hrs = float(hours) if hours else min(float(SCAN_HOURS), max(0.1, float(dongle_policy().get("scan_max_min", 90)) / 60.0))
     subprocess.Popen([sys.executable, os.path.join(HERE, "sdr_scan.py"), "scan", "--hours", str(hrs), "--bands", bands_key, "--location", "GTA",
-                      "--slice", "1" if bands_key in ("all", "overnight") else "3",
+                      "--slice", "1" if hours or bands_key in ("all", "overnight") else "3",
                       "--out", folder, "--known", os.path.join(HERE, "gta_nets_chirp.csv")], cwd=HERE, stdout=log, stderr=subprocess.STDOUT, env=env)
     _LAST_SCAN_START["folder"] = folder
     return folder
@@ -1666,6 +1671,10 @@ for _n in range(1, 41):
         while round(_f, 3) in _CB_SKIP: _f = round(_f + 0.010, 3)
         CB.append((round(_f, 3), "am", f"CB {_n}" + (f" {_CB_NOTE[_n]}" if _n in _CB_NOTE else ""))); _f = round(_f + 0.010, 3)
 
+CB_BY = {round(f, 4): n for f, _m, n in CB}
+for _f4, _n in CB_BY.items(): sdr_scan.REFERENCE.setdefault(_f4, (_n, "", "", 0))      # (31 Dec 2026) the sweep's CB hits carry their channel number
+def cb_gap(mhz): return 26.955 <= mhz <= 27.415 and round(mhz, 4) not in CB_BY       # a CB frequency that is not one of the 40 channels
+
 LOCKOUT_FILE = os.path.join(HERE, "lockouts.json")
 def lockouts():
     """(v137) Channels the scanner must never stop on (the SKIP / lockout key of a real scanner), persisted."""
@@ -1854,6 +1863,7 @@ def monitor_list(cat="All", minutes=30, limit=30):
         # (v193) the analog monitor listens to analog channels only. A digital channel demodulated as FM is noise that the squelch
         # opens on for a second and a half before the data detector shuts it - which used to count as "heard".
         if e.get("ver") in ("DATA", "DIGITAL") or (e.get("cat") or "") == "Digital" or digital_freq(float(e.get("mhz", k))): continue
+        if cb_gap(float(e.get("mhz", k))): continue
         if 88 <= float(e.get("mhz", k)) < 108: continue                       # broadcast FM is not part of the scanner (the FM Radio tab is only the audio test)
         m = float(e.get("mhz", k)); age = (now - e.get("last_heard", 0)) / 60 if e.get("last_heard") else 1e9
         recent = age <= minutes; sure = e.get("ver") in ("VOICE", "KNOWN") or sdr_scan.reference_for(m) is not None
@@ -2111,7 +2121,8 @@ def voice_check_listen(ses, user_wants=None, heard=None, stay=10.0, clock=time.t
 def verify_worker():
     time.sleep(90)                                            # let the scan get going first
     while True:
-        time.sleep(60)                                        # (v256) was 90: see the voice check below
+        sec = scan_section()
+        time.sleep(15 if sec else 60)                         # (v256) was 90: see the voice check below. (31 Dec 2026) a one-section scan listens far more often: it has few channels
         if not dongle_auto_ok() and not overnight().get("on"): continue      # (31 Dec 2026) the overnight scan was asked for, voice checks included (silent: nothing is played). (24 Dec 2026) no voice checks / auditions unless the policy allows automatic use
         try:
             with _lock: busy = _player.get("session") is not None
@@ -2134,7 +2145,8 @@ def verify_worker():
             # play. Now: every known voice channel (the windows are all "fast": under half a second each when quiet), at least
             # two laps, 45 s at most when nothing is on the air, 75 s while somebody talks; and about every minute and a half
             # instead of every two to three minutes. The sweep has the rest of the time. Nothing is played.
-            if now - PRIO_LAST[0] > 70:
+            sec = scan_section()
+            if now - PRIO_LAST[0] > (20 if sec else 70):
                 PRIO_LAST[0] = now
                 try:
                     import channelizer as CH
@@ -2145,6 +2157,8 @@ def verify_worker():
                         on = [(round(float(o["mhz"]), 4), "fm", o["name"]) for o in ham_nets.view()["now"] if o.get("kind") == "net" and o.get("rx") and 30 < float(o["mhz"]) < 1700]
                         chans = on + [c for c in chans if round(c[0], 4) not in {m for m, _, _ in on}]
                     except Exception: pass
+                    chans = [c for c in chans if not cb_gap(c[0])]; chans += [c for c in CB if round(c[0], 4) not in lo_ and not any(abs(c[0] - x[0]) < 0.002 for x in chans)]   # all 40 CB channels: one tuning
+                    if sec and SECTION["fn"]: chans = SECTION["fn"](sec, chans)
                     if CH.available() and chans:
                         take_dongle(); BG_STATE["what"] = f"voice check: listening on {len(chans)} known channels (two laps, longer while someone talks)"; BG_STATE["since"] = time.time()
                         try:
