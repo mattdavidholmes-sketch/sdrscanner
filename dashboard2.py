@@ -1284,13 +1284,16 @@ def call_far(mhz, det="", cc=None, info=None):
     if not cc or not mhz: return False
     info = info or sdrt_tuner_info()
     return info["tuners"] < 2 and abs(mhz - cc) + 0.0125 > info["rate"] * 0.98 / 1e6
-def is_city_p25(c): return 764 <= (c.get("mhz") or 0) <= 776 and "Metrolinx" not in (c.get("sys") or "")
+def is_city_p25(c):
+    """a call of the City's P25 system; rows logged before 11 Dec have a broken frequency and are known by their name"""
+    if "Metrolinx" in (c.get("sys") or ""): return False
+    m = c.get("mhz") or 0; return 764 <= m <= 776 or (m < 1 and bool(re.match(r"\[(?:TFS |EMS |Other talkgroup \(APCO25\))", c.get("to") or "")))
 def call_state(c):
     """"enc" / "far" / "ok" for one logged call; rows from before 31 Dec 2026 have no mark and were made at 2.4 MHz"""
     if c.get("enc"): return "enc"
     import sdrtrunk_playlist as SP
     if is_city_p25(c) and (SP.city_tg(_tid(c)) or (0, 0, False))[2]: return "enc"
-    return "far" if (c["far"] if "far" in c else is_city_p25(c) and c["mhz"] > 772.95) else "ok"
+    return "far" if (c["far"] if "far" in c else is_city_p25(c) and (c.get("mhz") or 0) > 772.95) else "ok"
 def _tid(c):
     m = re.search(r"\((?:P:)?(\d+)[^()]*\)\s*$", c.get("to") or ""); return m.group(1) if m else ""
 _CL = {"m": None, "v": []}
@@ -1488,7 +1491,7 @@ def dmrscan_recent_call(secs=20):
         for c in [c for c in sdrt_calls(40) if call_state(c) == "ok"][:5]:
             h, m, sec = (int(x) for x in c["t"].split(":"))
             age = (now - now.replace(hour=h, minute=m, second=sec)).total_seconds()
-            if 0 <= age <= secs: return True
+            if 0 <= age <= secs or 0 <= age + 86400 <= secs: return True
     except Exception: pass
     return False
 DMRSCAN_QUIET = {}
@@ -1879,7 +1882,7 @@ def calls_log_update():
         day = dt.datetime.now().strftime("%b %d ")
         for c in cur:
             if (c["t"], c["to"], c["from"]) in seen: continue
-            c = dict(c); c["day"] = day; log.append(c)
+            c = dict(c); c["day"] = c.get("day") or day; log.append(c)
         if len(log) != len(calls_log()):                                        # (31 Dec 2026) written only when there is a new call, and in one piece
             log = log[-4000:]
             with open(CALLS_FILE + ".tmp", "w") as f: json.dump(log, f)
@@ -2496,13 +2499,16 @@ def _sdrt_calls(n=12):
                     fv = float(r[7]) if r[7] else 0.0                             # dividing MHz by 1e6 filed every call under 0.0008 etc.
                     fm = round(fv / 1e6, 4) if fv > 1e5 else (round(fv, 4) if fv > 1 else fmhz)
                 except ValueError: fm = fmhz
-                out.append({"t": r[0][-8:] if len(r[0]) >= 8 else r[0], "ev": ev, "to": to, "from": r[4], "dur": dur, "det": r[9][:60], "enc": enc, "mhz": fm or fmhz,
+                out.append({"k": r[0], "t": r[0][-8:] if len(r[0]) >= 8 else r[0], "ev": ev, "to": to, "from": r[4], "dur": dur, "det": r[9][:60], "enc": enc, "mhz": fm or fmhz,
                             "ts": r[6] if len(r) > 6 else "", "sys": sysn, "far": call_far(fm or fmhz, r[9], cc, info)})
                 if not enc and is_city_p25(out[-1]) and call_state(out[-1]) == "enc": out[-1]["enc"] = True      # the first grant of a police call does not say yet that it is encrypted
         # SDRTrunk re-logs a call as it grows: keep the last line per (start time, talkgroup, from)
         last = {}
         for c in out: last[(c["t"], c["to"], c["from"])] = c
-        out = sorted(last.values(), key=lambda x: x["t"], reverse=True)
+        out = sorted(last.values(), key=lambda x: x["k"], reverse=True)         # the whole stamp, date first: by the clock alone the calls before midnight stayed on top all day
+        for c in out:
+            g = re.match(r"(\d{4})\D?(\d\d)\D?(\d\d)", c.pop("k"))
+            if g: c["day"] = dt.date(*map(int, g.groups())).strftime("%b %d ")
     except Exception: pass
     return out[:n]
 _TP = {"t": 0, "v": None}
@@ -2560,10 +2566,11 @@ def talkgroups():
     k = (_CL["m"], len(calls_log()), int(time.time() // 60), json.dumps(solo_load()))
     if _TGC["k"] != k: _TGC.update(v=_talkgroups(), k=k)
     return _TGC["v"]
+_TGCLIP = {"t": 0.0, "v": {}}
 def _talkgroups():
     """Every talkgroup heard on the P25 system, rolled up from the call log: who, how many calls, talk time, last heard,
     and a 12-slot activity strip (last 60 min). Group = Fire / Paramedics / Police (encrypted) / Other."""
-    log = calls_log(); now = dt.datetime.now(); agg = {}
+    log = calls_log(); now = dt.datetime.now(); agg = {}; sol = solo_load()["tg"]
     for c in log:
         to = c.get("to") or ""; tid = _tid(c)
         nm = re.sub(r"\s*\((?:P:)?\d+[^()]*\)\s*$", "", to).strip("[] ") or ("talkgroup " + tid)
@@ -2573,20 +2580,24 @@ def _talkgroups():
         elif re.search(r"\bEMS\b|paramedic|medic", nm, re.I): grp = "Paramedics"
         elif re.search(r"TFS|fire|rescue|tac \d", nm, re.I): grp = "Fire"
         else: grp = "Other"
-        a = agg.setdefault((lab["sys"], tid or nm), {"id": tid, "name": nm, "group": grp, "calls": 0, "heard": 0, "far": 0, "secs": 0.0, "last": "", "enc": lab["state"] == "enc", "desc": lab["desc"], "listed": lab["listed"], "strip": [0] * 12, "units": set(), "solo": (solo_load()["tg"] == int(tid)) if tid.isdigit() else False})
+        a = agg.setdefault((lab["sys"], tid or nm), {"id": tid, "name": nm, "group": grp, "calls": 0, "heard": 0, "far": 0, "secs": 0.0, "last": "", "enc": lab["state"] == "enc", "desc": lab["desc"], "listed": lab["listed"], "strip": [0] * 12, "units": set(), "solo": (sol == int(tid)) if tid.isdigit() else False})
         a["calls"] += 1; a["heard"] += lab["state"] == "ok"; a["far"] += lab["state"] == "far"
         try: a["secs"] += float(c.get("dur") or 0) / 1000
         except ValueError: pass
-        stamp = (c.get("day") or "") + (c.get("t") or ""); a["last"] = max(a["last"], stamp)
+        stamp = (c.get("day") or "") + (c.get("t") or ""); ts = call_ts(c, now)
+        if ts >= a.get("lts", 0): a["last"], a["lts"] = stamp, ts
         if c.get("from"): a["units"].add(c["from"])
         try:
-            age = (now.timestamp() - call_ts(c, now)) / 60
+            age = (now.timestamp() - ts) / 60
             if 0 <= age < 60: a["strip"][11 - int(age // 5)] += 1
         except Exception: pass
-    clips = {}                                                    # newest imported SDRTrunk clip per talkgroup (<mhz>_TG<id>_<stamp>.wav)
-    for f in sorted(glob.glob(os.path.join(HERE, "scan_*", "recordings", "*_TG*_*.wav")), key=os.path.getmtime):
-        m = re.search(r"_TG(\d+)_", os.path.basename(f))
-        if m: clips[m.group(1)] = os.path.basename(f)
+    if time.time() - _TGCLIP["t"] > 120:                          # newest imported SDRTrunk clip per talkgroup (<mhz>_TG<id>_<stamp>.wav), looked up every two minutes
+        v = {}
+        for f in sorted(glob.glob(os.path.join(HERE, "scan_*", "recordings", "*_TG*_*.wav"))):
+            m = re.search(r"_TG(\d+)_(.*)", os.path.basename(f))
+            if m and m.group(2) >= v.get(m.group(1), ("", ""))[0]: v[m.group(1)] = (m.group(2), os.path.basename(f))
+        _TGCLIP.update(v={k: n for k, (_, n) in v.items()}, t=time.time())
+    clips = _TGCLIP["v"]
     out = []
     for a in agg.values():
         a["units"] = len(a["units"]); a["secs"] = round(a["secs"], 1); a["clip"] = clips.get(str(a.get("id") or ""), ""); out.append(a)
