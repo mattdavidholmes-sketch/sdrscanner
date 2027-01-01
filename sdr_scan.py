@@ -50,7 +50,7 @@ BANDS["rpt70"]    = ("70cm repeaters",     442.000, 445.000, "NFM",  2.5)
 # Whole RTL-SDR range, in slices (what the dongle can hear, not just the UV-32)
 BAND_SETS["full"] = ["lowvhf", "nav", "air", "vhf", "band3", "milair", "uhf", "uhf7", "uhf8", "uhf9", "l1", "l2"]
 BANDS["nav"]    = ("Nav aids 108-118",  108.000, 118.000, "AM",  25.0)       # (v248) VOR / ILS: only the full-range sweep goes there
-BANDS["lowvhf"] = ("Low VHF 24-88",     24.000,  88.000, "NFM",  5.0)
+BANDS["lowvhf"] = ("Low VHF 28-88",     28.000,  88.000, "NFM",  5.0)
 BANDS["fmbc"]   = ("FM broadcast",      88.000, 108.000, "WFM", 100.0)
 BANDS["band3"]  = ("174-225 / 1.25m",  174.000, 225.000, "NFM",  5.0)
 BANDS["milair"] = ("Mil air 225-400",  225.000, 400.000, "AM",  25.0)

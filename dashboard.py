@@ -1673,6 +1673,7 @@ for _n in range(1, 41):
 
 CB_BY = {round(f, 4): n for f, _m, n in CB}
 for _f4, _n in CB_BY.items(): sdr_scan.REFERENCE.setdefault(_f4, (_n, "", "", 0))      # (31 Dec 2026) the sweep's CB hits carry their channel number
+def is_cb(mhz): return 26.955 <= mhz <= 27.415         # (1 Jan 2027) Matt: no CB in any regular scan. Only a scan, monitor or listen that is asked for as CB tunes there
 def cb_gap(mhz): return 26.955 <= mhz <= 27.415 and round(mhz, 4) not in CB_BY       # a CB frequency that is not one of the 40 channels
 
 LOCKOUT_FILE = os.path.join(HERE, "lockouts.json")
@@ -1845,7 +1846,7 @@ def monitor_list(cat="All", minutes=30, limit=30):
     if cat in AIR_GROUPS: return [c for c in monitor_list("All airline") if AIR_GROUPS[cat][0] - 1e-6 <= c[0] <= AIR_GROUPS[cat][1] + 1e-6]
     if cat == "FRS GMRS": import walkie; return walkie.MON.channels([c for c in WALKIES if c[2].startswith(("FRS ", "GMRS ")) and round(c[0], 4) not in lo])      # (23 Dec 2026) the 22 FRS/GMRS channels only
     if cat == "CB": return [c for c in CB if round(c[0], 4) not in lo]                  # (v198) all 40 CB channels, one window
-    if cat == "Top": return [c for c in top_today(24) if round(c[0], 4) not in lo][:20]   # (v137) the 20 most-used voice channels of the last 24 h
+    if cat == "Top": return [c for c in top_today(24) if round(c[0], 4) not in lo and not is_cb(c[0])][:20]   # (v137) the 20 most-used voice channels of the last 24 h
     if cat.lower().startswith("follow"):                                             # Follow traffic: channels from live ADS-B (_helpers/follow_traffic.py)
         sys.path.insert(0, os.path.join(HERE, "_helpers")); import follow_traffic; return follow_traffic.follow_list()
     # (v253) "All airline" (Matt, 26 Nov: "monitor all airline frequencies ... a quick way to scan these"): every airband voice
@@ -1863,7 +1864,7 @@ def monitor_list(cat="All", minutes=30, limit=30):
         # (v193) the analog monitor listens to analog channels only. A digital channel demodulated as FM is noise that the squelch
         # opens on for a second and a half before the data detector shuts it - which used to count as "heard".
         if e.get("ver") in ("DATA", "DIGITAL") or (e.get("cat") or "") == "Digital" or digital_freq(float(e.get("mhz", k))): continue
-        if cb_gap(float(e.get("mhz", k))): continue
+        if is_cb(float(e.get("mhz", k))): continue                              # (1 Jan 2027) was: only the ones between two channels. "CB" has its own list above
         if 88 <= float(e.get("mhz", k)) < 108: continue                       # broadcast FM is not part of the scanner (the FM Radio tab is only the audio test)
         m = float(e.get("mhz", k)); age = (now - e.get("last_heard", 0)) / 60 if e.get("last_heard") else 1e9
         recent = age <= minutes; sure = e.get("ver") in ("VOICE", "KNOWN") or sdr_scan.reference_for(m) is not None
@@ -2158,7 +2159,8 @@ def verify_worker():
                         on = [(round(float(o["mhz"]), 4), "fm", o["name"]) for o in ham_nets.view()["now"] if o.get("kind") == "net" and o.get("rx") and 30 < float(o["mhz"]) < 1700]
                         chans = on + [c for c in chans if round(c[0], 4) not in {m for m, _, _ in on}]
                     except Exception: pass
-                    chans = [c for c in chans if not cb_gap(c[0])]; chans += [c for c in CB if round(c[0], 4) not in lo_ and not any(abs(c[0] - x[0]) < 0.002 for x in chans)]   # all 40 CB channels: one tuning
+                    chans = [c for c in chans if not is_cb(c[0])]                              # (1 Jan 2027) the 40 CB channels were added here on every check, in every scan
+                    if sec == "CB": chans += [c for c in CB if round(c[0], 4) not in lo_]
                     if sec and SECTION["fn"]: chans = SECTION["fn"](sec, chans)
                     if CH.available() and chans:
                         take_dongle(); BG_STATE["what"] = f"voice check: listening on {len(chans)} known channels (two laps, longer while someone talks)"; BG_STATE["since"] = time.time()
@@ -2182,6 +2184,7 @@ def verify_worker():
             for h in d["hits"]:
                 m = round(h["mhz"], 4)
                 if h.get("spur") or h.get("carrier"): continue
+                if is_cb(m) and sec != "CB": continue
                 if 764 <= m <= 776 or 851 <= m <= 870: continue    # P25 trunked channels: digital by definition, SDRTrunk's job
                 if sdr_scan.reference_for(m): continue             # known repeaters / towers are voice by definition
                 r = ver.get(m)

@@ -2259,7 +2259,7 @@ def overnight_state():
         cat = o.get("cat") or "All"; rows = state_cached(20).get("hits", [])
         if cat in SCAN_RANGES: rows = [h for h in rows if SCAN_RANGES[cat][0] <= h["mhz"] < SCAN_RANGES[cat][1] and h.get("cat") != "Digital" and h.get("ver") not in ("DIGITAL", "DATA") and not h.get("target")]
         elif cat == "Digital": rows = [h for h in rows if h.get("cat") == "Digital"]
-        else: rows = [h for h in rows if h.get("cat") != "Digital" and h.get("ver") not in ("DIGITAL", "DATA") and not h.get("target") and (cat == "All" or (h.get("uv32") if cat == "UV-32 only" else h.get("cat") == cat))]
+        else: rows = [h for h in rows if h.get("cat") != "Digital" and h.get("ver") not in ("DIGITAL", "DATA") and not h.get("target") and (cat == "All" and not v1.is_cb(h["mhz"]) or (h.get("uv32") if cat == "UV-32 only" else h.get("cat") == cat))]
         act = [h for h in rows if t0 <= (h.get("heard_ts") or 0) <= t1 + 60 or t0 <= (h.get("voice_ts") or 0) <= t1 + 60]
         voice = sorted([h for h in act if (h.get("voice_ts") or 0) >= t0], key=lambda h: -(h.get("voice_ts") or 0))
         bank = bank_load(); new = [h for h in act if (bank.get(f"{h['mhz']:.4f}") or {}).get("first_heard", 0) >= t0]
@@ -4364,7 +4364,7 @@ let lastTiles=[];function setTiles(v){lastTiles=v;const el=$('#tiles');if(!el.ch
   const sp=c.querySelector('span');if(sp.textContent!==t[1]){sp.textContent=t[1];sp.title=t[1];}
   const h=t[2],pb=c.querySelector('.tplay');if(h){pb.style.display='';pb.dataset.mhz=h.mhz;pb.dataset.mode=h.mode==='AM'?'am':'fm';pb.dataset.name=h.name;}else{pb.style.display='none';delete pb.dataset.mhz;}});P.paint();}
 /* ---------- rows: patch in place ---------- */
-function visible(h){if(hideCont&&h.cont)return false;if(hideDig&&filter==='All'&&!query&&h.cat==='Digital')return false;if(filter==='All'&&!query&&h.cat==='CB'&&!h.heard_ts&&!h.voice_ts)return false;if(filter==='UV-32 only'&&!h.uv32)return false;if(filter!=='All'&&filter!=='UV-32 only'&&h.cat!==filter)return false;
+function visible(h){if(hideCont&&h.cont)return false;if(hideDig&&filter==='All'&&!query&&h.cat==='Digital')return false;if(filter==='All'&&!query&&h.cat==='CB')return false;if(filter==='UV-32 only'&&!h.uv32)return false;if(filter!=='All'&&filter!=='UV-32 only'&&h.cat!==filter)return false;
  if(!query)return true;const hay=(fmt(h.mhz)+' '+h.name+' '+h.service+' '+h.cat+' '+h.tone).toLowerCase();return query.split(/\s+/).every(w=>hay.includes(w));}
 function spark(hours,h){const pct=Math.max(0,Math.min(100,Math.round((h&&h.recent)||0)));const lit=Math.round(pct/10);
  const segs=Array.from({length:10},(_,i)=>`<i class="${i<lit?'on':''}"></i>`).join('');
