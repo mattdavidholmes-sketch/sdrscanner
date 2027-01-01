@@ -2082,7 +2082,7 @@ def snow_loop():
                     time.sleep(0.25)
                 v1.take_dongle(); v1.BG_STATE.update(what="snow check: looking at the snow and road networks", since=time.time())
                 stop = lambda: v1.USER_WANTS.is_set() or bool(SDRT["target"])  # Matt presses play: the check ends at once, nothing kept
-                p = CK.run(lambda hz: CH.RtlTcp(hz, 496, v1.FM_LOG), secs=8.0 if by_hand else 6.0, lat=HOME_LL[0], lon=HOME_LL[1], stop=stop)
+                with open(v1.FM_LOG, "ab") as lg: p = CK.run(lambda hz: CH.RtlTcp(hz, 496, lg), secs=8.0 if by_hand else 6.0, lat=HOME_LL[0], lon=HOME_LL[1], stop=stop)   # the log is a file, not its name
                 if p:
                     v = CK.view(); busy = [f"{s['name']} ({s['talk']} voice channels, {s['talk_secs']:.0f} s)" for s in v["systems"] if s["talk"]]
                     v1.say("snow check" + (" (snowing)" if p.get("snow") else "") + ": " + ("; ".join(busy) if busy else "no voice channel keyed") +
